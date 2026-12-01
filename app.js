@@ -2,20 +2,23 @@ import { CONFIG } from './config.js';
 import { esc, icon, IC, rentang, initTip, tglPendek } from './ui.js';
 import { PAGES } from './pages.js';
 import { dataPage } from './data.js';
+import { prabayar } from './prabayar.js';
 
 const sb = window.supabase.createClient(CONFIG.url, CONFIG.key, { auth: { persistSession: true, autoRefreshToken: true } });
 const root = document.getElementById('root');
 
+// Menu utama (sering dipakai) lalu kelompok "Lainnya" (v1.8c)
 const NAV = [
   ['ringkasan', 'Ringkasan Eksekutif', IC.sum, 'Gambaran cepat untuk SPV hingga Manager: volume, hasil, dan nilai pemeriksaan pada periode terpilih.'],
   ['temuan', 'Analisis Temuan', IC.bars, 'Jenis pelanggaran, nilai TS, dan profil pelanggan yang paling sering terkena temuan.'],
-  ['kinerja', 'Kinerja Regu & Petugas', IC.team, 'Produktivitas (volume) dan efektivitas (hit rate, nilai TS) tiap regu dan petugas.'],
   ['cakupan', 'Peta Kerja', IC.map, 'Satu peta untuk menyusun sasaran lapangan: area yang belum disisir, titik temuan, calon TO berisiko, dan pelanggan di sekitar satu lokasi.'],
   ['risiko', 'Profil Risiko & Calon TO', IC.risk, 'Gabungan pemakaian (DPM, OLAP prabayar), DIL, dan hasil pemeriksaan untuk menyusun Target Operasi.'],
-  ['pembayaran', 'Realisasi Pembayaran TS', IC.pay, 'Seberapa banyak nilai temuan yang benar-benar tertagih: tunai, angsuran, dan sisa piutang.'],
-  ['recovery', 'Recovery Pemakaian', IC.up, 'Apakah pemakaian pelanggan naik setelah ditertibkan? Ukuran dampak jangka panjang P2TL.'],
-  ['detail', 'Detail Temuan', IC.list, 'Tabel lengkap temuan yang bisa dicari dan difilter untuk tindak lanjut.'],
+  ['prabayar', 'Prabayar: Pola & Profil', IC.meter, 'Khusus pelanggan prabayar: pola temuan dari Clear Tamper dan pembelian token, calon TO prabayar, serta profil per pelanggan.'],
   ['data', 'Kelola & Unggah Data', IC.upload, 'Unggah pembaruan data dari mana saja. File divalidasi di browser lalu disimpan ke database bersama.'],
+  ['kinerja', 'Kinerja Regu & Petugas', IC.team, 'Produktivitas (volume) dan efektivitas (hit rate, nilai TS) tiap regu dan petugas.', 'lain'],
+  ['pembayaran', 'Realisasi Pembayaran TS', IC.pay, 'Seberapa banyak nilai temuan yang benar-benar tertagih: tunai, angsuran, dan sisa piutang.', 'lain'],
+  ['recovery', 'Recovery Pemakaian', IC.up, 'Apakah pemakaian pelanggan naik setelah ditertibkan? Ukuran dampak jangka panjang P2TL.', 'lain'],
+  ['detail', 'Detail Temuan', IC.list, 'Tabel lengkap temuan yang bisa dicari dan difilter untuk tindak lanjut.', 'lain'],
 ];
 
 // ---------- state ----------
@@ -61,23 +64,32 @@ export function clearCache() { S.cache.clear(); }
 export async function refreshMeta() { S.meta = await rpc('f_meta', {}, { cache: false }); return S.meta; }
 
 // ---------- auth ----------
+// Layar masuk: bawaan cukup sandi tim (akun bersama, peran viewer); admin/pengunggah lewat "Masuk dengan email"
+let loginMode = 'sandi';
 function loginView(msg = '') {
+  const tim = loginMode === 'sandi' && CONFIG.sharedEmail;
   root.innerHTML = `<div class="login"><form id="lf" autocomplete="on">
     <div class="brand" style="padding:0"><div class="logo">${icon(IC.bolt, 18, '#fff')}</div><div><b style="color:var(--ink)">Dashboard P2TL</b><span style="color:var(--muted)">${esc(CONFIG.unit)}</span></div></div>
-    <div><h1 style="font-size:20px">Masuk</h1><p class="ph-sub">Gunakan akun yang sudah didaftarkan admin.</p></div>
-    <div class="fld"><label for="em">EMAIL</label><input id="em" type="email" required autocomplete="username"></div>
-    <div class="fld"><label for="pw">KATA SANDI</label><input id="pw" type="password" required autocomplete="current-password"></div>
+    <div><h1 style="font-size:20px">Masuk</h1><p class="ph-sub">${tim ? 'Masukkan sandi tim P2TL.' : 'Gunakan akun email yang sudah didaftarkan admin.'}</p></div>
+    ${tim ? `<input type="text" name="username" value="${esc(CONFIG.sharedEmail)}" autocomplete="username" hidden>`
+      : '<div class="fld"><label for="em">EMAIL</label><input id="em" type="email" required autocomplete="username"></div>'}
+    <div class="fld"><label for="pw">${tim ? 'SANDI' : 'KATA SANDI'}</label><input id="pw" type="password" required autocomplete="current-password"${tim ? ' autofocus' : ''}></div>
     <div class="err" id="lerr">${esc(msg)}</div>
     <button class="btn pri" type="submit" style="height:42px;justify-content:center">Masuk</button>
-    <button class="btn" type="button" id="forgot" style="justify-content:center">Lupa kata sandi</button>
+    ${tim ? '' : '<button class="btn" type="button" id="forgot" style="justify-content:center">Lupa kata sandi</button>'}
+    ${CONFIG.sharedEmail ? `<button class="pklink" type="button" id="lmode" style="align-self:center">${tim ? 'Masuk dengan email (admin / pengunggah)' : '‹ Masuk dengan sandi tim'}</button>` : ''}
   </form></div>`;
   document.getElementById('lf').onsubmit = async (e) => {
     e.preventDefault();
     const err = document.getElementById('lerr'); err.textContent = 'Memeriksa…';
-    const { error } = await sb.auth.signInWithPassword({ email: document.getElementById('em').value.trim(), password: document.getElementById('pw').value });
-    if (error) err.textContent = error.message === 'Invalid login credentials' ? 'Email atau kata sandi salah.' : error.message;
+    const email = tim ? CONFIG.sharedEmail : document.getElementById('em').value.trim();
+    const { error } = await sb.auth.signInWithPassword({ email, password: document.getElementById('pw').value });
+    if (error) err.textContent = error.message === 'Invalid login credentials' ? (tim ? 'Sandi salah.' : 'Email atau kata sandi salah.') : error.message;
   };
-  document.getElementById('forgot').onclick = async () => {
+  const lm = document.getElementById('lmode');
+  if (lm) lm.onclick = () => { loginMode = tim ? 'email' : 'sandi'; loginView(); };
+  const fg = document.getElementById('forgot');
+  if (fg) fg.onclick = async () => {
     const em = document.getElementById('em').value.trim();
     const err = document.getElementById('lerr');
     if (!em) { err.textContent = 'Isi email terlebih dahulu.'; return; }
@@ -105,7 +117,7 @@ function shell() {
   <nav class="side" aria-label="Menu dashboard">
     <div class="brand"><div class="logo">${icon(IC.bolt, 18, '#fff')}</div><div><b>Dashboard P2TL</b><span>${esc(CONFIG.unit)}</span></div>
       <button class="btn sm burger" id="burger" aria-label="Buka menu" style="margin-left:auto">${icon(IC.menu, 16)}</button></div>
-    <div class="nav" id="nav">${NAV.map(([k, t, ic]) => `<a href="#/${k}" data-k="${k}">${icon(ic)}<span>${t}</span></a>`).join('')}</div>
+    <div class="nav" id="nav">${NAV.map(([k, t, ic, , g], i) => `${g === 'lain' && NAV[i - 1][4] !== 'lain' ? '<div class="navh">LAINNYA</div>' : ''}<a href="#/${k}" data-k="${k}"${g === 'lain' ? ' class="lain"' : ''}>${icon(ic)}<span>${t}</span></a>`).join('')}</div>
     <div class="side-foot"><div>${icon(IC.user, 13, '#9FB0C6')} ${esc(S.me?.nama || S.session.user.email)}</div><div>Peran: ${esc(role || '-')}</div>
       <div id="lastup"></div><button type="button" id="logout">Keluar</button></div>
   </nav>
@@ -162,14 +174,16 @@ async function route() {
   const main = document.getElementById('main');
   const seq = ++routeSeq;
   const noData = !S.meta.n_periksa && nav[0] !== 'data';
-  main.innerHTML = `<header><div class="ph-eyebrow">Pemeriksaan P2TL · ${nav[0] === 'data' ? 'pengelolaan data' : rentang(S.f.from, S.f.to)}</div><h1>${nav[1]}</h1><p class="ph-sub">${nav[3]}</p></header>
-    ${nav[0] === 'data' || noData ? '' : filterBar(nav[0])}<div id="page" style="display:flex;flex-direction:column;gap:18px"><div class="loading"><span class="spin"></span>Memuat data…</div></div>`;
-  if (nav[0] !== 'data' && !noData) bindFilters();
+  const tanpaFilter = nav[0] === 'data' || nav[0] === 'prabayar';
+  main.innerHTML = `<header><div class="ph-eyebrow">Pemeriksaan P2TL · ${nav[0] === 'data' ? 'pengelolaan data' : nav[0] === 'prabayar' ? 'pelanggan prabayar' : rentang(S.f.from, S.f.to)}</div><h1>${nav[1]}</h1><p class="ph-sub">${nav[3]}</p></header>
+    ${tanpaFilter || noData ? '' : filterBar(nav[0])}<div id="page" style="display:flex;flex-direction:column;gap:18px"><div class="loading"><span class="spin"></span>Memuat data…</div></div>`;
+  if (!tanpaFilter && !noData) bindFilters();
   const page = document.getElementById('page');
   const ctx = { el: page, rpc, params, f: S.f, meta: S.meta, me: S.me, cmp: cmpRange(S.f), alive: () => seq === routeSeq, sb, CONFIG, refresh: async () => { clearCache(); await refreshMeta(); updateFoot(); } };
   try {
     if (noData) { page.innerHTML = `<div class="note warn">Belum ada data pemeriksaan di database. Buka <a href="#/data">Kelola &amp; Unggah Data</a> untuk mengunggah file pertama.</div>`; return; }
     if (nav[0] === 'data') await dataPage(ctx);
+    else if (nav[0] === 'prabayar') await prabayar(ctx);
     else await PAGES[nav[0]](ctx);
   } catch (e) {
     if (seq !== routeSeq) return;
