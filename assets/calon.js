@@ -20,7 +20,14 @@ const PER = 50;
 
 const simpan = (k, v) => { try { localStorage.setItem('p2tl_calon_' + k, JSON.stringify(v)); } catch (e) { /* abaikan */ } };
 const baca = (k, d) => { try { const v = localStorage.getItem('p2tl_calon_' + k); return v ? JSON.parse(v) : d; } catch (e) { return d; } };
-const st = { cek: baca('cek', {}), hanya: baca('hanya', false), kec: '', gardu: '', kat: '', q: '', hal: 0 };
+const st = { cek: baca('cek', {}), hanya: baca('hanya', false), kec: '', gardu: '', kat: '', q: '', hal: 0, dari: '' };
+
+// Dipanggil dari tab Statistik tanda: terapkan ceklis yang sesuai dengan kelompok tanda
+export function setCalonCek(cek, label = '') {
+  st.cek = Object.fromEntries(Object.entries(cek).map(([k, v]) => [k, v === true ? { on: true } : { on: true, v: Number(v) }]));
+  st.hanya = true; st.hal = 0; st.dari = label;
+  simpan('cek', st.cek); simpan('hanya', st.hanya);
+}
 
 function param(extra = {}) {
   const p = {};
@@ -46,7 +53,8 @@ export async function calonTab(ctx, box, bukaProfil) {
   }
   if (!ctx.alive()) return;
   if (!d.n_all) { box.innerHTML = '<div class="note">Belum ada pelanggan prabayar yang dinilai. Pastikan DIL dan OLAP prabayar sudah diunggah, lalu klik "Hitung ulang" di tab Pola temuan.</div>'; return; }
-  box.innerHTML = `<div class="cgrid">${panel(ctx, d, b)}<div style="display:flex;flex-direction:column;gap:14px;min-width:0">${ringkas(d, b)}${saring(ctx)}${daftar(d)}</div></div>`;
+  const dari = st.dari ? `<div class="kaktif" style="margin-bottom:12px"><span>Dibuka dari Statistik tanda: <b>${esc(st.dari)}</b> — ceklis yang sesuai sudah diterapkan, hanya yang lolos ditampilkan.</span><button type="button" class="pklink" id="cdari">Tutup</button></div>` : '';
+  box.innerHTML = dari + `<div class="cgrid">${panel(ctx, d, b)}<div style="display:flex;flex-direction:column;gap:14px;min-width:0">${ringkas(d, b)}${saring(ctx)}${daftar(d)}</div></div>`;
   ikat(ctx, box, d, bukaProfil);
 }
 
@@ -160,6 +168,7 @@ function daftar(d) {
 
 function ikat(ctx, box, d, bukaProfil) {
   const ulang = () => { st.hal = 0; simpan('cek', st.cek); simpan('hanya', st.hanya); calonTab(ctx, box, bukaProfil); };
+  const cd = box.querySelector('#cdari'); if (cd) cd.onclick = () => { st.dari = ''; cd.closest('.kaktif').remove(); };
   // Ceklis baru berlaku setelah tombol "Terapkan aturan" ditekan
   const draf = () => {
     const cek = {};
@@ -178,7 +187,7 @@ function ikat(ctx, box, d, bukaProfil) {
     c.oninput = () => { const cb = box.querySelector(`[data-ck="${c.dataset.cv}"]`); if (cb && !cb.checked) cb.checked = true; tanda(); };
     c.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); box.querySelector('#cterap').click(); } };
   });
-  box.querySelector('#cterap').onclick = () => { const d = draf(); st.cek = d.cek; st.hanya = d.hanya && cekAktif(); ulang(); };
+  box.querySelector('#cterap').onclick = () => { const d = draf(); st.cek = d.cek; st.hanya = d.hanya && cekAktif(); st.dari = ''; ulang(); };
   box.querySelector('#ckosong').onclick = () => { st.cek = Object.fromEntries(Object.entries(st.cek).map(([k, c]) => [k, { ...c, on: false }])); st.hanya = false; ulang(); };
   const f = box.querySelector('#csf');
   f.onsubmit = (e) => { e.preventDefault(); st.kec = f.querySelector('#ckec').value; st.gardu = f.querySelector('#cgar').value.trim(); st.kat = f.querySelector('#ckat').value; st.q = f.querySelector('#cq').value.trim(); ulang(); };

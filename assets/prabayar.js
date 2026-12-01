@@ -1,8 +1,9 @@
 // Halaman Prabayar (v1.9a): Profil pelanggan prabayar — token per bulan, Clear Tamper, dan riwayat pemeriksaan.
 // Pola temuan di pola.js (v1.9b), Calon TO prabayar di calon.js (v1.9c).
 import { esc, num, rp, kpi, card, grid, table, empty, legend, tglPendek, blthLabel, golChip, title } from './ui.js';
-import { polaTab } from './pola.js';
-import { calonTab } from './calon.js';
+import { polaTab, setTelusur } from './pola.js';
+import { statistikTab } from './statistik.js';
+import { calonTab, setCalonCek } from './calon.js';
 
 let tab = 'profil';
 let lastId = null;
@@ -19,14 +20,20 @@ const WARNA = { kwh: '#2a78d6', tidak: '#B7BDC7', vcc: '#e34948', ptg: '#eda100'
 export async function prabayar(ctx) {
   const qs = new URLSearchParams(location.hash.split('?')[1] || '');
   if (qs.get('id')) { tab = 'profil'; lastId = qs.get('id'); }
-  const tabs = [['pola', 'Pola temuan'], ['calon', 'Calon TO prabayar'], ['profil', 'Profil pelanggan']];
+  const tabs = [['pola', 'Pola temuan'], ['statistik', 'Statistik tanda'], ['calon', 'Calon TO prabayar'], ['profil', 'Profil pelanggan']];
   ctx.el.innerHTML = `<div class="seg" role="tablist" aria-label="Bagian halaman prabayar">${tabs.map(([k, t]) => `<button type="button" role="tab" data-t="${k}" class="${tab === k ? 'on' : ''}" aria-selected="${tab === k}">${t}</button>`).join('')}</div>
     <div id="ptab" style="display:flex;flex-direction:column;gap:18px"></div>`;
   ctx.el.querySelectorAll('[data-t]').forEach((b) => { b.onclick = () => { tab = b.dataset.t; try { history.replaceState(null, '', '#/prabayar'); } catch (e) { /* abaikan */ } prabayar(ctx); }; });
   const box = ctx.el.querySelector('#ptab');
-  const buka = (id) => { lastId = id; tab = 'profil'; prabayar(ctx); window.scrollTo(0, 0); };
-  if (tab === 'pola') { await polaTab(ctx, box, buka); return; }
-  if (tab === 'calon') { await calonTab(ctx, box, buka); return; }
+  const pindah = (t) => { tab = t; try { history.replaceState(null, '', '#/prabayar'); } catch (e) { /* abaikan */ } prabayar(ctx); window.scrollTo(0, 0); };
+  const nav = {
+    profil: (id) => { lastId = id; pindah('profil'); },
+    kasus: (f) => { setTelusur(f); pindah('pola'); },
+    calon: (cek, label) => { setCalonCek(cek, label); pindah('calon'); },
+  };
+  if (tab === 'pola') { await polaTab(ctx, box, nav); return; }
+  if (tab === 'statistik') { await statistikTab(ctx, box, nav); return; }
+  if (tab === 'calon') { await calonTab(ctx, box, nav.profil); return; }
   await profil(ctx, box);
 }
 
