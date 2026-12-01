@@ -1,7 +1,8 @@
 // Halaman Prabayar (v1.9a): Profil pelanggan prabayar — token per bulan, Clear Tamper, dan riwayat pemeriksaan.
-// Pola temuan ada di pola.js (v1.9b); Calon TO prabayar (v1.9c) menyusul.
+// Pola temuan di pola.js (v1.9b), Calon TO prabayar di calon.js (v1.9c).
 import { esc, num, rp, kpi, card, grid, table, empty, legend, tglPendek, blthLabel, golChip, title } from './ui.js';
 import { polaTab } from './pola.js';
+import { calonTab } from './calon.js';
 
 let tab = 'profil';
 let lastId = null;
@@ -23,13 +24,10 @@ export async function prabayar(ctx) {
     <div id="ptab" style="display:flex;flex-direction:column;gap:18px"></div>`;
   ctx.el.querySelectorAll('[data-t]').forEach((b) => { b.onclick = () => { tab = b.dataset.t; try { history.replaceState(null, '', '#/prabayar'); } catch (e) { /* abaikan */ } prabayar(ctx); }; });
   const box = ctx.el.querySelector('#ptab');
-  if (tab === 'pola') { await polaTab(ctx, box, (id) => { lastId = id; tab = 'profil'; prabayar(ctx); window.scrollTo(0, 0); }); return; }
-  if (tab === 'calon') { box.innerHTML = segera('Calon TO prabayar', 'Seluruh pelanggan prabayar diberi skor dari hasil Pola temuan, ditambah ceklis aturan (misalnya CT ≥2 kali dan token turun ≥50%) serta info pemeriksaan terakhir. Daftar terpisah dari calon TO paskabayar.', 'v1.9c'); return; }
+  const buka = (id) => { lastId = id; tab = 'profil'; prabayar(ctx); window.scrollTo(0, 0); };
+  if (tab === 'pola') { await polaTab(ctx, box, buka); return; }
+  if (tab === 'calon') { await calonTab(ctx, box, buka); return; }
   await profil(ctx, box);
-}
-
-function segera(judul, isi, versi) {
-  return card(judul, '', `<div class="note">${esc(isi)}<br><br>Bagian ini dibangun pada <b>${versi}</b>. Bobot skornya akan diambil dari tab <b>Pola temuan</b>. Untuk melihat satu pelanggan, buka tab <b>Profil pelanggan</b>.</div>`);
 }
 
 // ---------- Profil pelanggan ----------
