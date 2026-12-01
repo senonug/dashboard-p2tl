@@ -46,14 +46,15 @@ export async function polaTab(ctx, box, bukaProfil) {
     kpi('Hit rate rata-rata', pct(base, 2), 'Garis pembanding di setiap kartu'),
     kpi('Kelengkapan data', `${pct(d.n ? d.cak_tok / d.n * 100 : 0, 0)} token`, `${pct(d.n ? d.cak_ct / d.n * 100 : 0, 0)} punya data CT pada jendela`),
   ].join(''), 190);
-  const catatan = `<div class="note">Setiap pemeriksaan dilihat dari kondisinya <b>3 bulan sebelum bulan pemeriksaan</b>. Bulan pemeriksaan sendiri tidak dihitung, karena CT bisa terbit akibat tindakan petugas P2TL di bulan itu. Penurunan token = rata-rata 3 bulan itu dibanding 3 bulan sebelumnya. Bar menunjukkan hit rate tiap kelompok; garis tegak = hit rate rata-rata. Kelompok dengan kurang dari ${KECIL} temuan diberi arsir (sampel kecil, jangan dijadikan pegangan). Klik baris untuk melihat daftar pelanggannya.</div>`;
+  const catatan = `<div class="note"><b>Kartu di bawah</b> merangkum semua pemeriksaan pada periode terpilih. Setiap pemeriksaan dilihat dari kondisinya <b>3 bulan sebelum bulan pemeriksaan</b>. Bulan pemeriksaan sendiri tidak dihitung, karena CT bisa terbit akibat tindakan petugas P2TL di bulan itu. Penurunan token = rata-rata 3 bulan itu dibanding 3 bulan sebelumnya. Bar menunjukkan hit rate tiap kelompok; garis tegak = hit rate rata-rata. Kelompok dengan kurang dari ${KECIL} temuan diberi arsir (sampel kecil, jangan dijadikan pegangan). Klik baris untuk melihat daftar pelanggannya.</div>`;
 
-  box.innerHTML = kontrol + kp + catatan
+  box.innerHTML = kontrol + kp
+    + telusur(d)
+    + catatan
     + legend([['≥3× rata-rata', W.tinggi], ['1,5–3× rata-rata', W.sedang], ['di bawah 1,5×', W.rendah], [`sampel kecil (<${KECIL} temuan)`, W.kecil], ['garis tegak = hit rate rata-rata', W.base]])
     + `<div class="grid" style="--min:420px">${kartuCt(ctx2)}${kartuTok(ctx2)}${kartuJn(ctx2)}${kartuMeter(ctx2)}</div>`
     + `<div id="pdaftar"></div>`
-    + matriks(ctx2)
-    + telusur(d);
+    + matriks(ctx2);
 
   const f = box.querySelector('#pof');
   f.onsubmit = (e) => { e.preventDefault(); let a = f.querySelector('#pod').value, z = f.querySelector('#pos').value; if (!a || !z) return; if (a > z) [a, z] = [z, a]; st.from = a; st.to = z; polaTab(ctx, box, bukaProfil); };
@@ -217,13 +218,13 @@ function telusur(d) {
   const turun = adaTok.filter((k) => TURUN.has(k.tok_b));
   const jarak = ct12.map((k) => { let i = 11; while (i >= 0 && !(k.ctm[i] > 0)) i--; return 12 - i; });
   const rata = jarak.length ? jarak.reduce((a, b) => a + b, 0) / jarak.length : null;
-  const tampil = st.kAll ? ks : ks.slice(0, 40);
+  const tampil = st.kAll ? ks : ks.slice(0, 10);
   const chips = [`${num(ks.length)} kasus temuan`, adaCt.length ? `${pct(ct12.length / adaCt.length * 100, 0)} ada CT dalam 12 bulan sebelumnya (dari ${num(adaCt.length)} kasus yang punya data CT)` : 'Data CT belum mencakup kasus ini',
     adaTok.length ? `${pct(turun.length / adaTok.length * 100, 0)} token turun ≥20% atau tidak beli (dari ${num(adaTok.length)} kasus yang punya data token)` : '',
     rata !== null ? `CT terakhir rata-rata ${num(rata, 1)} bulan sebelum pemeriksaan` : ''].filter(Boolean);
   const rows = tampil.map((k, i) => `<tr class="click" data-k="${i}"><td><span class="mono">${esc(k.idpel)}</span><br><small style="color:var(--muted)">${tglPendek(k.tgl)}${k.nama ? ' · ' + esc(k.nama) : ''}</small></td>
     <td><span class="chip crit">${esc(k.gol)}</span></td><td>${spark(k)}</td><td class="r">${k.rupiah_ts ? rp(k.rupiah_ts) : '–'}</td><td><span class="pklink">Profil →</span></td></tr>`).join('');
-  return card('Telusur balik kasus temuan', 'Pola token (batang) dan Clear Tamper (titik: merah = VCC, kuning = petugas) 12 bulan sebelum setiap temuan prabayar. Batang biru tua = 3 bulan jendela; kotak abu = OLAP bulan itu belum ada; garis abu tipis = tidak beli. Arahkan kursor ke grafik kecil untuk angka per bulan.',
+  return card('Telusur balik kasus temuan', 'Kasus terbaru di atas. Pola token (batang) dan Clear Tamper (titik: merah = VCC, kuning = petugas) 12 bulan sebelum setiap temuan prabayar. Batang biru tua = 3 bulan jendela; kotak abu = OLAP bulan itu belum ada; garis abu tipis = tidak beli. Arahkan kursor ke grafik kecil untuk angka per bulan.',
     `<div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end">
        <div class="fld"><label for="kgol">GOLONGAN</label><select id="kgol"><option value="">Semua golongan</option>${gol.map((g) => `<option ${st.kGol === g ? 'selected' : ''}>${esc(g)}</option>`).join('')}</select></div>
        <div class="fld"><label for="kpol">POLA</label><select id="kpol">${POLA.map(([k, l]) => `<option value="${k}" ${st.kPola === k ? 'selected' : ''}>${l}</option>`).join('')}</select></div></div>
