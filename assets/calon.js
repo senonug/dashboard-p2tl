@@ -78,7 +78,11 @@ function panel(ctx, d, b) {
   return `<aside class="card cpanel" style="gap:10px">
     <div><h2>Aturan wajib (ceklis)</h2><p class="sub">Pelanggan harus memenuhi semua yang dicentang. Ambang bisa diubah.</p></div>
     <div style="display:flex;flex-direction:column">${rows}</div>
-    <label class="ccek" style="border-top:1px solid var(--line);padding-top:8px"><input type="checkbox" id="chanya" ${st.hanya ? 'checked' : ''} ${cekAktif() ? '' : 'disabled'}><span>Tampilkan hanya yang lolos ceklis</span></label>
+    <label class="ccek" style="border-top:1px solid var(--line);padding-top:8px"><input type="checkbox" id="chanya" ${st.hanya ? 'checked' : ''}><span>Tampilkan hanya yang lolos ceklis</span></label>
+    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+      <button class="btn pri sm" type="button" id="cterap">Terapkan aturan</button>
+      <button class="btn sm" type="button" id="ckosong" ${cekAktif() || st.hanya ? '' : 'disabled'}>Kosongkan</button>
+      <span class="sub" id="cubah" style="margin:0;color:#8A5A00;display:none">Ada perubahan yang belum diterapkan</span></div>
     <div style="border-top:1px solid var(--line);padding-top:10px;display:flex;flex-direction:column;gap:8px"><h2 style="font-size:14px">Bobot skor otomatis</h2>
       <p class="sub">Dari tab Pola temuan: ${num(b.pola_t)} temuan dari ${num(b.pola_n)} pemeriksaan prabayar. Bobot = kelipatan hit rate × 10, dibatasi 5–35; tanda dengan kurang dari 10 temuan atau tidak di atas rata-rata diberi 0. Skor = jumlah bobot, maksimal 100.</p>
       ${bobot}
@@ -156,13 +160,26 @@ function daftar(d) {
 
 function ikat(ctx, box, d, bukaProfil) {
   const ulang = () => { st.hal = 0; simpan('cek', st.cek); simpan('hanya', st.hanya); calonTab(ctx, box, bukaProfil); };
-  box.querySelectorAll('[data-ck]').forEach((c) => { c.onchange = () => { const k = c.dataset.ck; st.cek[k] = { ...(st.cek[k] || {}), on: c.checked }; if (!cekAktif()) st.hanya = false; ulang(); }; });
-  let tm = null;
+  // Ceklis baru berlaku setelah tombol "Terapkan aturan" ditekan
+  const draf = () => {
+    const cek = {};
+    box.querySelectorAll('[data-ck]').forEach((c) => {
+      const k = c.dataset.ck, inp = box.querySelector(`[data-cv="${k}"]`);
+      const v = inp && inp.value !== '' && Number.isFinite(+inp.value) ? +inp.value : (st.cek[k] || {}).v;
+      cek[k] = { on: c.checked, ...(v !== undefined ? { v } : {}) };
+    });
+    return { cek, hanya: box.querySelector('#chanya').checked };
+  };
+  const sama = () => { const d = draf(); return JSON.stringify(d.cek) === JSON.stringify(Object.fromEntries(CEK.map(([k]) => [k, { on: !!(st.cek[k] || {}).on, ...((st.cek[k] || {}).v !== undefined ? { v: st.cek[k].v } : {}) }]))) && d.hanya === !!st.hanya; };
+  const tanda = () => { const u = !sama(); box.querySelector('#cubah').style.display = u ? '' : 'none'; box.querySelector('#cterap').classList.toggle('pulse', u); };
+  box.querySelectorAll('[data-ck], #chanya').forEach((c) => { c.onchange = tanda; });
   box.querySelectorAll('[data-cv]').forEach((c) => {
-    c.onclick = (e) => e.stopPropagation();
-    c.onchange = () => { const k = c.dataset.cv; if (c.value === '' || !Number.isFinite(+c.value)) return; st.cek[k] = { ...(st.cek[k] || {}), v: +c.value, on: true }; clearTimeout(tm); tm = setTimeout(ulang, 150); };
+    c.onclick = (e) => { e.preventDefault(); e.stopPropagation(); c.focus(); };
+    c.oninput = () => { const cb = box.querySelector(`[data-ck="${c.dataset.cv}"]`); if (cb && !cb.checked) cb.checked = true; tanda(); };
+    c.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); box.querySelector('#cterap').click(); } };
   });
-  const h = box.querySelector('#chanya'); if (h) h.onchange = () => { st.hanya = h.checked; ulang(); };
+  box.querySelector('#cterap').onclick = () => { const d = draf(); st.cek = d.cek; st.hanya = d.hanya && cekAktif(); ulang(); };
+  box.querySelector('#ckosong').onclick = () => { st.cek = Object.fromEntries(Object.entries(st.cek).map(([k, c]) => [k, { ...c, on: false }])); st.hanya = false; ulang(); };
   const f = box.querySelector('#csf');
   f.onsubmit = (e) => { e.preventDefault(); st.kec = f.querySelector('#ckec').value; st.gardu = f.querySelector('#cgar').value.trim(); st.kat = f.querySelector('#ckat').value; st.q = f.querySelector('#cq').value.trim(); ulang(); };
   f.querySelector('#ckec').onchange = () => f.requestSubmit(); f.querySelector('#ckat').onchange = () => f.requestSubmit();

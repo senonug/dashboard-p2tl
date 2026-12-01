@@ -485,3 +485,4 @@ table.tbl { width: 100%; border-collapse: collapse; font-size: 13px; }
 .ktf { display: flex; justify-content: space-between; align-items: center; font-size: 11.5px; }
 .ktf > span:first-child { font-family: var(--mono); }
 .ktf .pklink { font-size: 11.5px; }
+.btn.pulse { box-shadow: 0 0 0 3px rgba(237,161,0,.45); }
