@@ -445,3 +445,21 @@ table.tbl { width: 100%; border-collapse: collapse; font-size: 13px; }
 @container (max-width: 380px) { .gktbl { display: none; } .gklist { display: flex; } }
 .gkbar i { font-style: normal; }
 @container (max-width: 380px) { .gkbar i span.lo { display: none; } }
+
+/* ---------- Pola temuan prabayar (v1.9b) ---------- */
+.pobars { display: flex; flex-direction: column; gap: 2px; }
+.porow { display: grid; grid-template-columns: minmax(0, 170px) minmax(0, 1fr) 118px; gap: 10px; align-items: center; padding: 6px 6px; border: 0; background: none; border-radius: 6px; text-align: left; cursor: pointer; font: inherit; font-size: 12.5px; color: var(--ink); }
+.porow:hover:not([disabled]) { background: #F6F9FE; } .porow[disabled] { cursor: default; opacity: .55; }
+.porow.mut .pol { color: var(--muted); font-style: italic; }
+.pot { position: relative; height: 14px; background: var(--line2); border-radius: 4px; }
+.pot i { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 4px; }
+.pot b { position: absolute; top: -4px; bottom: -4px; border-left: 1.5px solid #0E1726; }
+.pov { text-align: right; font-family: var(--mono); font-variant-numeric: tabular-nums; white-space: nowrap; } .pov b { font-weight: 700; } .pov small { color: var(--muted); font-size: 11px; }
+.posep { font-size: 11px; font-weight: 700; color: var(--muted); letter-spacing: .03em; text-transform: uppercase; padding: 8px 6px 2px; }
+.tbl.mx th, .tbl.mx td { text-align: center; white-space: normal; } .tbl.mx tbody th { background: #FAFBFC; font-size: 12px; position: static; }
+.tbl.mx td { padding: 4px; } .mx0 { color: var(--muted); }
+.mxc { width: 100%; min-width: 92px; border: 0; border-radius: 6px; padding: 8px 4px; cursor: pointer; font: inherit; display: flex; flex-direction: column; align-items: center; gap: 1px; }
+.mxc b { font-size: 14px; font-family: var(--mono); } .mxc small { font-size: 11px; opacity: .8; font-family: var(--mono); }
+.mxc:hover { outline: 2px solid var(--pri); }
+@container (max-width: 460px) { .porow { grid-template-columns: minmax(0, 1fr) 104px; } .porow .pot { grid-column: 1 / -1; grid-row: 2; } }
+@media (max-width: 560px) { .porow { grid-template-columns: minmax(0, 1fr) 104px; } .porow .pot { grid-column: 1 / -1; grid-row: 2; } }

@@ -1,6 +1,7 @@
 // Halaman Prabayar (v1.9a): Profil pelanggan prabayar — token per bulan, Clear Tamper, dan riwayat pemeriksaan.
-// Pola temuan (v1.9b) dan Calon TO prabayar (v1.9c) menyusul.
+// Pola temuan ada di pola.js (v1.9b); Calon TO prabayar (v1.9c) menyusul.
 import { esc, num, rp, kpi, card, grid, table, empty, legend, tglPendek, blthLabel, golChip, title } from './ui.js';
+import { polaTab } from './pola.js';
 
 let tab = 'profil';
 let lastId = null;
@@ -22,13 +23,13 @@ export async function prabayar(ctx) {
     <div id="ptab" style="display:flex;flex-direction:column;gap:18px"></div>`;
   ctx.el.querySelectorAll('[data-t]').forEach((b) => { b.onclick = () => { tab = b.dataset.t; try { history.replaceState(null, '', '#/prabayar'); } catch (e) { /* abaikan */ } prabayar(ctx); }; });
   const box = ctx.el.querySelector('#ptab');
-  if (tab === 'pola') { box.innerHTML = segera('Pola temuan prabayar', 'Membandingkan pelanggan prabayar yang terkena temuan dengan yang Sesuai, dikelompokkan menurut Clear Tamper, jam nyala, pembelian pulsa, serta tahun dan merk meter. Termasuk matriks gabungan CT × pembelian pulsa dan telusur balik tiap kasus temuan.', 'v1.9b'); return; }
+  if (tab === 'pola') { await polaTab(ctx, box, (id) => { lastId = id; tab = 'profil'; prabayar(ctx); window.scrollTo(0, 0); }); return; }
   if (tab === 'calon') { box.innerHTML = segera('Calon TO prabayar', 'Seluruh pelanggan prabayar diberi skor dari hasil Pola temuan, ditambah ceklis aturan (misalnya CT ≥2 kali dan token turun ≥50%) serta info pemeriksaan terakhir. Daftar terpisah dari calon TO paskabayar.', 'v1.9c'); return; }
   await profil(ctx, box);
 }
 
 function segera(judul, isi, versi) {
-  return card(judul, '', `<div class="note">${esc(isi)}<br><br>Bagian ini dibangun pada <b>${versi}</b>. Sementara itu, unggah file Clear Tamper bulan-bulan sebelumnya dan OLAP prabayar yang belum lengkap di <a href="#/data">Kelola &amp; Unggah Data</a> agar polanya bisa dihitung dari cukup banyak kasus. Untuk melihat satu pelanggan, buka tab <b>Profil pelanggan</b>.</div>`);
+  return card(judul, '', `<div class="note">${esc(isi)}<br><br>Bagian ini dibangun pada <b>${versi}</b>. Bobot skornya akan diambil dari tab <b>Pola temuan</b>. Untuk melihat satu pelanggan, buka tab <b>Profil pelanggan</b>.</div>`);
 }
 
 // ---------- Profil pelanggan ----------
