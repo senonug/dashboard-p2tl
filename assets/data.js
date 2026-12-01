@@ -11,7 +11,7 @@ let antreJalan = false;
 let skorState = null; // null | 'hitung' | 'ok' | pesan galat
 
 // Kalender bulan Jan–Des untuk DPM / OLAP (v1.8a)
-function kalender(list, label) {
+function kalender(list, label, { cekTurun = true } = {}) {
   const by = new Map(list.map((x) => [x.blth, x]));
   const now = new Date();
   const years = [...new Set([...list.map((x) => Math.floor(x.blth / 100)), now.getFullYear()])].sort((a, b) => b - a);
@@ -21,7 +21,7 @@ function kalender(list, label) {
     if (!x) return `<td class="calx" title="${m} ${y}: belum ada"><span class="cal0">–</span></td>`;
     const pv = by.get(prevOf(b));
     const ch = pv && pv.n ? (x.n - pv.n) / pv.n * 100 : null;
-    const bad = x.status !== 'ok', turun = ch !== null && ch < -5;
+    const bad = x.status !== 'ok', turun = cekTurun && ch !== null && ch < -5;
     const tip = `${m} ${y}: ${num(x.n)} pelanggan${ch !== null ? ` (${ch >= 0 ? '+' : ''}${num(ch, 1)}% vs bulan sebelumnya` + (x.n_baru !== null && x.n_baru !== undefined ? `; ${num(x.n_baru)} baru, ${num(x.n_hilang)} tidak ada lagi` : '') + ')' : ''}${bad ? ' — UNGGAH TERPUTUS, unggah ulang' : ''}${x.file ? ` · ${x.file}` : ''}${x.oleh ? ` · ${x.oleh}` : ''}`;
     return `<td class="calx ${bad ? 'calbad' : turun ? 'calwarn' : 'calok'}" title="${esc(tip)}"><b>${num(x.n)}</b>${ch !== null ? `<small>${ch >= 0 ? '+' : ''}${num(ch, 1)}%</small>` : bad ? '<small>terputus</small>' : ''}</td>`;
   }).join('')}</tr>`).join('');
@@ -76,6 +76,7 @@ export async function dataPage(ctx) {
     ['OLAP Prabayar', 'Bulanan · diringkas per pelanggan, disimpan per tahun', '', ringkasBulan(d.pra), d.pra.some((x) => x.status === 'ok')],
     ['Data Induk Langganan (DIL)', 'Berkala · menimpa data lama per IDPEL', d.dil.n ? `${num(d.dil.n)} pelanggan · ${num(d.dil.aktif)} aktif` : '', d.dil.snapshot || (d.dil.n ? 'Tersedia' : 'Belum ada'), !!d.dil.n],
     ['Laporan TS Terbayar', 'Bulanan · per bulan tanggal register', d.ts.n ? `${num(d.ts.n)} pelunasan` : '', range(d.ts.min, d.ts.max), !!d.ts.n],
+    ['Clear Tamper (DLPD CT)', 'Bulanan · file .xls/.xlsx dari AP2T, bulan yang sama diganti', '', ringkasBulan(d.ct || []), (d.ct || []).length > 0],
   ];
   const used = d.db_size || 0;
   const cards = ds.map(([t, f, n, per, ok]) => `<section class="card" style="gap:10px"><div style="display:flex;justify-content:space-between;gap:8px;align-items:flex-start"><div><h2>${t}</h2><p class="sub">${f}</p></div>
@@ -86,10 +87,10 @@ export async function dataPage(ctx) {
     <p class="sub">Sejak v1.8a DPM dan OLAP disimpan per tahun: satu bulan DPM + OLAP menambah sekitar 10 MB (bisa sampai ±18 MB sebelum dirapikan, karena versi lama baris masih tersimpan). Bila meteran di atas ±75%, admin menjalankan <b>supabase/pemeliharaan.sql</b> di SQL Editor Supabase untuk merapikan ruang. Bila tetap penuh, hapus bulan pemakaian lama atau naikkan paket Supabase.</p>
     </div>`;
   const kal = card('Kalender data pemakaian', 'Jumlah pelanggan per bulan yang sudah diunggah. Kuning: turun lebih dari 5% dibanding bulan sebelumnya (periksa apakah file lengkap). Merah: unggah terputus, unggah ulang file bulan itu. Arahkan kursor ke kotak untuk rinciannya.',
-    kalender(d.paska, 'DPM Paskabayar') + kalender(d.pra, 'OLAP Prabayar'));
-  const up = canUp ? card('Unggah file baru', 'Tarik satu atau beberapa file sekaligus. Jenis data dikenali otomatis dari judul kolom. Format: .xlsx atau .csv. File dibaca di browser Anda, lalu hanya kolom yang dipakai dashboard yang dikirim dalam format CSV ringkas (sekitar setengah ukuran JSON). File aslinya tidak disimpan. NIK dan nomor HP dibuang.',
-    `<label class="drop" id="drop" for="fi">${icon(IC.upload, 26, '#1c5cab')}<div style="margin-top:8px;font-weight:700">Tarik file ke sini atau klik untuk memilih</div><div class="sub" style="margin-top:4px">Pemeriksaan P2TL · DPM paskabayar · OLAP prabayar · DIL · Laporan TS terbayar</div></label>
-     <input type="file" id="fi" multiple accept=".xlsx,.xlsm,.csv,.txt" class="hidden"><div id="jobs" style="display:flex;flex-direction:column;gap:12px"></div>`)
+    kalender(d.paska, 'DPM Paskabayar') + kalender(d.pra, 'OLAP Prabayar') + kalender(d.ct || [], 'Clear Tamper (pelanggan dengan CT)', { cekTurun: false }));
+  const up = canUp ? card('Unggah file baru', 'Tarik satu atau beberapa file sekaligus. Jenis data dikenali otomatis dari judul kolom. Format: .xlsx, .csv, atau .xls (khusus file kecil seperti Clear Tamper). File dibaca di browser Anda, lalu hanya kolom yang dipakai dashboard yang dikirim dalam format CSV ringkas (sekitar setengah ukuran JSON). File aslinya tidak disimpan. NIK dan nomor HP dibuang.',
+    `<label class="drop" id="drop" for="fi">${icon(IC.upload, 26, '#1c5cab')}<div style="margin-top:8px;font-weight:700">Tarik file ke sini atau klik untuk memilih</div><div class="sub" style="margin-top:4px">Pemeriksaan P2TL · DPM paskabayar · OLAP prabayar · DIL · Laporan TS terbayar · Clear Tamper</div></label>
+     <input type="file" id="fi" multiple accept=".xlsx,.xlsm,.xls,.csv,.txt" class="hidden"><div id="jobs" style="display:flex;flex-direction:column;gap:12px"></div>`)
     : '<div class="note">Akun Anda berperan <b>viewer</b>: dapat melihat dashboard tetapi tidak dapat mengunggah. Hubungi admin untuk akses pengunggah.</div>';
   const mo = d.months || {};
   const opt = {
@@ -97,9 +98,10 @@ export async function dataPage(ctx) {
     paska: d.paska.map((x) => [x.blth, x.n]),
     pra: d.pra.map((x) => [x.blth, x.n]),
     ts: (mo.ts || []).map((x) => [x.blth, x.n]),
+    ct: (d.ct || []).map((x) => [x.blth, x.n]),
     dil: d.dil.n ? [['semua', d.dil.n]] : [],
   };
-  const DSL = { pemeriksaan: 'Data Pemeriksaan P2TL', paska: 'DPM Baca Paskabayar', pra: 'OLAP Prabayar', ts: 'Laporan TS Terbayar', dil: 'Data Induk Langganan (seluruhnya)' };
+  const DSL = { pemeriksaan: 'Data Pemeriksaan P2TL', paska: 'DPM Baca Paskabayar', pra: 'OLAP Prabayar', ts: 'Laporan TS Terbayar', ct: 'Clear Tamper', dil: 'Data Induk Langganan (seluruhnya)' };
   const del = isAdmin ? card('Hapus data (khusus admin)', 'Hapus satu bulan data yang salah. Untuk DPM/OLAP tidak perlu menghapus sebelum unggah ulang: bulan yang sama otomatis diganti. Mengosongkan DIL juga menghapus nama & alamat lama yang tidak bermasking. Tindakan ini tercatat di riwayat dan tidak bisa dibatalkan.',
     `<form id="delf" style="display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end">
       <div class="fld"><label for="dds">DATASET</label><select id="dds">${Object.entries(DSL).map(([k, t]) => `<option value="${k}" ${opt[k].length ? '' : 'disabled'}>${t}${opt[k].length ? '' : ' (kosong)'}</option>`).join('')}</select></div>
@@ -153,7 +155,34 @@ function bindUpload(ctx) {
 function startJob(ctx, file) {
   const job = { id: Math.random().toString(36).slice(2), file, phase: 'antri', done: 0, total: file.size, info: null, err: null, state: 'parsing' };
   jobs.unshift(job);
-  if (/\.xls$/i.test(file.name)) { job.state = 'error'; job.err = 'Format .xls lama belum didukung. Buka di Excel lalu simpan sebagai .xlsx atau .csv.'; renderJobs(ctx); return; }
+  let src = file;
+  if (/\.xls$/i.test(file.name)) {
+    // v1.9a: .xls lama (mis. DLPD Clear Tamper) dibaca dengan SheetJS di halaman, lalu diteruskan sebagai CSV
+    if (file.size > 25 * 1024 * 1024) { job.state = 'error'; job.err = 'File .xls lebih dari 25 MB. Buka di Excel lalu simpan sebagai .xlsx atau .csv.'; renderJobs(ctx); return; }
+    job.state = 'parsing'; job.phase = 'periksa'; renderJobs(ctx);
+    xlsKeCsv(file).then((csv) => { job.src = csv; mulaiWorker(ctx, job); })
+      .catch((e) => { job.state = 'error'; job.err = `File .xls tidak bisa dibaca (${e.message || e}). Buka di Excel lalu simpan sebagai .xlsx.`; renderJobs(ctx); });
+    return;
+  }
+  job.src = src;
+  mulaiWorker(ctx, job);
+}
+
+async function xlsKeCsv(file) {
+  if (!window.XLSX) throw new Error('pustaka pembaca Excel belum termuat, muat ulang halaman');
+  const wb = window.XLSX.read(await file.arrayBuffer(), { type: 'array' });
+  let best = null;
+  for (const n of wb.SheetNames) {
+    const rows = window.XLSX.utils.sheet_to_json(wb.Sheets[n], { header: 1, raw: true, defval: '' });
+    if (!best || rows.length > best.length) best = rows;
+  }
+  if (!best || !best.length) throw new Error('sheet kosong');
+  const cell = (v) => { const t = v === null || v === undefined ? '' : String(v); return /[",\r\n]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t; };
+  const text = best.map((r) => r.map(cell).join(',')).join('\n');
+  return new File([text], file.name.replace(/\.xls$/i, '.csv'), { type: 'text/csv' });
+}
+
+function mulaiWorker(ctx, job) {
   job.w = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' });
   job.w.onmessage = (e) => {
     const m = e.data;
@@ -164,7 +193,7 @@ function startJob(ctx, file) {
     renderJobs(ctx);
   };
   job.w.onerror = (e) => { job.state = 'error'; job.err = e.message || 'Worker gagal dimuat'; renderJobs(ctx); };
-  job.w.postMessage({ cmd: 'parse', file });
+  job.w.postMessage({ cmd: 'parse', file: job.src });
   renderJobs(ctx);
 }
 
@@ -232,7 +261,7 @@ function renderJobs(ctx) {
     const statusRows = Object.entries(st.status || {}).sort((a, b) => b[1] - a[1]).slice(0, 10).map(([k, v]) => `${esc(k)} <b class="mono">${num(v)}</b>`).join(' · ');
     const rows = [
       ['Jenis data terdeteksi', `<b>${esc(def.label)}</b>${st.sheet ? ` · sheet "${esc(st.sheet)}"` : ''}`],
-      ['Periode', esc(m.ds === 'paska' || m.ds === 'pra' ? m.periode.split(', ').map((b) => blthLabel(+b)).join(', ') : m.periode.replace(/\d{4}-\d{2}-\d{2}/g, (x) => tglPendek(x)))],
+      ['Periode', esc(m.ds === 'paska' || m.ds === 'pra' || m.ds === 'ct' ? m.periode.split(', ').map((b) => blthLabel(+b)).join(', ') : m.periode.replace(/\d{4}-\d{2}-\d{2}/g, (x) => tglPendek(x)))],
       ['Baris dibaca', num(st.rowsSeen) + (st.extra?.trx ? ` transaksi → <b>${num(m.n)}</b> pelanggan setelah diringkas` : '')],
       ['Baris yang akan disimpan', `<b>${num(m.n)}</b>`],
       ['Duplikat di dalam file', st.dup ? `${num(st.dup)} (yang terakhir dipakai)` : '0'],
@@ -243,10 +272,13 @@ function renderJobs(ctx) {
       ...(m.ds === 'pemeriksaan' ? [['Koordinat terbaca', `${num(st.extra.koord || 0)} dari ${num(m.n)} pemeriksaan (${pct(((st.extra.koord || 0) / Math.max(1, m.n)) * 100, 1)})${(st.extra.koord || 0) < m.n * 0.5 ? ' <span class="chip warn">sebagian besar tanpa koordinat — titik tidak tampil di peta</span>' : ''}`]] : []),
       ...(m.ds === 'dil' ? [['Koordinat terbaca', `${num(st.extra.koord || 0)} dari ${num(m.n)} pelanggan (${pct(((st.extra.koord || 0) / Math.max(1, m.n)) * 100, 1)})`],
         ['Nama bermasking (*)', st.extra.masking ? `${num(st.extra.masking)} pelanggan. Nama & alamat lama di database yang tidak bermasking <b>dipertahankan</b>.` : 'Tidak ada']] : []),
+      ...(m.ds === 'ct' ? [['Jumlah CT', `${num(st.extra.ct || 0)} kali CT dari ${num(m.n)} pelanggan`]] : []),
       ['Rincian', statusRows || '–'],
     ];
+    const kurang = st.warn || [];
     const lost = st.csvLines && st.csvRecords < st.csvLines * 0.98 ? st.csvLines - st.csvRecords : 0;
-    const warnHtml = lost ? `<div class="note warn"><b>Peringatan:</b> file CSV berisi ${num(st.csvLines)} baris teks, tetapi hanya ${num(st.csvRecords)} baris data yang terbaca. Kemungkinan ada tanda kutip (") yang tidak berpasangan di sumbernya. Sebaiknya gunakan file .xlsx untuk data ini.</div>` : '';
+    const warnKol = kurang.length ? `<div class="note warn"><b>Kolom tidak ditemukan:</b> ${esc(kurang.join(', '))}. Data tetap bisa diterapkan, tetapi isian tersebut akan kosong untuk file ini. Bila nama kolom di file berubah, kabari pengelola dashboard.${m.ds === 'pemeriksaan' && kurang.includes('Jenis layanan') ? ' Jenis layanan akan diisi otomatis dari DIL.' : ''}</div>` : '';
+    const warnHtml = warnKol + (lost ? `<div class="note warn"><b>Peringatan:</b> file CSV berisi ${num(st.csvLines)} baris teks, tetapi hanya ${num(st.csvRecords)} baris data yang terbaca. Kemungkinan ada tanda kutip (") yang tidak berpasangan di sumbernya. Sebaiknya gunakan file .xlsx untuk data ini.</div>` : '');
     const snapDef = st.extra?.rekap && /^20\d{4}$/.test(st.extra.rekap) ? `DIL ${blthLabel(+st.extra.rekap)}` : j.file.name.replace(/\.[^.]+$/, '');
     const snap = m.ds === 'dil' ? `<div class="fld"><label for="snap-${j.id}">LABEL SNAPSHOT DIL</label><input id="snap-${j.id}" value="${esc(snapDef)}"></div>` : '';
     return `<div class="job" data-job="${j.id}">${head}<span class="chip info">Periksa sebelum diterapkan</span></div>

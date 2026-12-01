@@ -5,7 +5,7 @@ import { DATASETS, detect, makeMapper, newStats, track, REQUIRED } from './datas
 
 let rowSeq = 0;
 function keyOf(ds, r) {
-  if (ds === 'paska' || ds === 'pra') return r.idpel + '|' + r.blth;
+  if (ds === 'paska' || ds === 'pra' || ds === 'ct') return r.idpel + '|' + r.blth;
   if (ds === 'ts') return 'r' + (rowSeq++); // setiap baris pembayaran disimpan
   return r[DATASETS[ds].key];
 }
@@ -28,7 +28,7 @@ export async function parseFile(src, onProgress = () => {}) {
       if (!cells.some((c) => c === 'IDPEL' || c === 'ID_P2TL' || c === 'NO AGENDA')) { if (i > 20) throw new Error('Baris judul kolom tidak ditemukan dalam 20 baris pertama.'); return; }
       header = row.map((c) => (c === undefined ? '' : String(c)));
       ds = detect(header);
-      if (!ds) throw new Error('Jenis data tidak dikenali dari judul kolom. Pastikan file adalah salah satu dari 5 format yang didukung.');
+      if (!ds) throw new Error('Jenis data tidak dikenali dari judul kolom. Pastikan file adalah salah satu dari 6 format yang didukung.');
       mapper = makeMapper(ds, header);
       rekapI = ds === 'dil' ? header.findIndex((h) => String(h).trim().toUpperCase() === 'V_BULAN_REKAP') : -1;
       if (mapper.missing.length) throw new Error(`Kolom wajib tidak ditemukan untuk ${DATASETS[ds].label}: ${mapper.missing.join(', ')}`);
@@ -80,6 +80,7 @@ export async function parseFile(src, onProgress = () => {}) {
   stats.rowsSeen = rowsSeen;
   stats.sheet = sheetName;
   stats.sensitive = mapper.sensitive;
+  stats.warn = mapper.warn || [];
   stats.unique = recs.size;
   if (csvInfo) { stats.csvLines = csvInfo.lines; stats.csvRecords = csvInfo.records; }
   const periode = describePeriod(ds, stats);
@@ -89,7 +90,7 @@ export async function parseFile(src, onProgress = () => {}) {
 export function describePeriod(ds, st) {
   const bl = Object.keys(st.blth).map(Number).sort();
   if (ds === 'ts') return st.minDate ? `${st.minDate} s/d ${st.maxDate}` : '-';
-  if (ds === 'paska' || ds === 'pra') return bl.length ? bl.join(', ') : '-';
+  if (ds === 'paska' || ds === 'pra' || ds === 'ct') return bl.length ? bl.join(', ') : '-';
   if (ds === 'dil') return 'Snapshot';
   return st.minDate ? (st.minDate === st.maxDate ? st.minDate : `${st.minDate} s/d ${st.maxDate}`) : '-';
 }

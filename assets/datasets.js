@@ -8,6 +8,8 @@ export const DATASETS = {
   pra: { label: 'OLAP Prabayar', table: 'stg_pra', key: null, batch: 5000, mode: 'bulanan', cols: ['job', 'idpel', 'blth', 'daya', 'kwh'] },
   dil: { label: 'Data Induk Langganan (DIL)', table: 'dil', key: 'idpel', batch: 2500, mode: 'upsert' },
   ts: { label: 'Laporan TS Terbayar', table: 'ts_bayar', key: null, batch: 1000, mode: 'replace-month' },
+  // v1.9a: DLPD Clear Tamper bulanan (satu baris per IDPEL per bulan); bulan yang sama diganti saat unggah ulang
+  ct: { label: 'Clear Tamper (DLPD CT)', table: 'clear_tamper', key: 'idpel,blth', batch: 2000, mode: 'replace-month' },
 };
 
 export const SENSITIVE = ['NIK_PELANGGAN', 'MSISDN_PELANGGAN', 'NIK', 'NO HP', 'NOHP', 'MSISDN', 'NO_HP', 'TELEPON', 'NO TELP'];
@@ -19,6 +21,7 @@ export function detect(header) {
   if (h.has('PEMKWH') && (h.has('TGLBAYAR') || h.has('KDSWITCHING') || h.has('RPPTL'))) return 'pra';
   if (h.has('IDPEL') && (h.has('KET KDPEMBMETER') || h.has('STATUS DIL') || h.has('KET_KDPEMBMETER') || h.has('STATUS_DIL'))) return 'dil';
   if (h.has('NO AGENDA') && h.has('TOTAL P2TL')) return 'ts';
+  if (h.has('IDPEL') && h.has('JML_CT')) return 'ct';
   return null;
 }
 
@@ -28,6 +31,18 @@ export const REQUIRED = {
   pra: ['IDPEL', 'BULAN', 'PEMKWH'],
   dil: ['IDPEL', 'TARIF', 'DAYA', 'STATUS DIL', 'NAMA GARDU', 'KOORDINAT X', 'KOORDINAT Y'],
   ts: ['NO AGENDA', 'IDPEL', 'GOLONGAN', 'TOTAL P2TL', 'TGL REGISTER'],
+  ct: ['THBL', 'IDPEL', 'JML_CT'],
+};
+
+// v1.9a: kolom penting yang tidak wajib, tetapi bila tidak ada isinya kosong di dashboard.
+// Setiap entri: [nama tampilan, ...nama kolom yang diterima (nama lama dan baru)]
+export const PENTING = {
+  pemeriksaan: [
+    ['Jenis layanan', 'JENISLAYANAN', 'JENIS_LAYANAN'], ['No agenda', 'NO_AGENDA', 'NOAGENDA'], ['TS AP2T', 'TS_AP2T', 'TS_AP2T_ID'],
+    ['Tanggal SPH', 'TANGGAL_SPH', 'PENETAPAN_TANGGAL_SPH'], ['Tindak lanjut', 'TINDAKLANJUT_PEMERIKSAAN', 'TINDAK_LANJUT'],
+    ['Koordinat', 'LATITUDE', 'LOKASI_LAT_PTG'], ['Gardu', 'GARDU'], ['Pemutusan', 'PEMUTUSAN'], ['Merk meter', 'MERK_METER'],
+  ],
+  ct: [['Merk meter', 'MEREK_METER'], ['Petugas CT', 'USER_PETUGAS_CT'], ['Beli token terakhir', 'BELI_TOKEN_AKHIR']],
 };
 
 // ---------- konversi nilai ----------
@@ -115,9 +130,12 @@ export function makeMapper(ds, header) {
   const g = (row, name) => { const i = pos(name); return i === undefined ? undefined : row[i]; };
   const missing = (REQUIRED[ds] || []).filter((c) => !has(c));
   const sensitive = header.map(norm).filter((h) => SENSITIVE.includes(h));
+  // nilai kolom pertama yang ada dari beberapa nama (nama kolom bisa berganti antar periode file)
+  const g2 = (row, ...names) => { for (const n of names) { if (has(n)) return g(row, n); } return undefined; };
+  const warn = (PENTING[ds] || []).filter(([, ...names]) => !names.some((n) => has(n))).map(([label]) => label);
 
   if (ds === 'pemeriksaan') {
-    return { missing, sensitive, map(row) {
+    return { missing, sensitive, warn, map(row) {
       const id = toText(g(row, 'ID_P2TL'));
       if (!id) return null;
       const w = toTimestamp(g(row, 'WAKTU_PERIKSA'));
@@ -131,17 +149,18 @@ export function makeMapper(ds, header) {
         gol: golOf(g(row, 'UPDATE_STATUS')), peruntukan: toText(g(row, 'PERUNTUKAN')), catatan: toText(g(row, 'CATATAN')),
         pemutusan: toText(g(row, 'PEMUTUSAN')), kwh_ts: toNum(g(row, 'KWH_TS')) || 0, rupiah_ts: toNum(g(row, 'RUPIAH_TS')) || 0,
         rupiah_kwh: toNum(g(row, 'RUPIAH_KWH')) || 0, waktu_periksa: w, tgl: w ? w.slice(0, 10) : null,
-        regu: regu ? Number(regu[1]) : toInt(g(row, 'REGU')), petugas: toText(g(row, 'NAMA_PETUGAS')) || toText(g(row, 'USERNAME')),
-        sumber: toText(g(row, 'SUMBER')), dlpd: toText(g(row, 'DLPD')), jenislayanan: toText(g(row, 'JENISLAYANAN')),
+        regu: regu ? Number(regu[1]) : toInt(g(row, 'REGU')), petugas: toText(g(row, 'NAMA_PETUGAS')) || toText(g(row, 'USERNAME')) || toText(g(row, 'PETUGAS')),
+        sumber: toText(g(row, 'SUMBER')), dlpd: toText(g(row, 'DLPD')), jenislayanan: layanan(g2(row, 'JENISLAYANAN', 'JENIS_LAYANAN')),
         status_kwh: toText(g(row, 'STATUS_KWH')), ganti_material: toText(g(row, 'GANTI_MATERIAL')), durasi: toInt(g(row, 'DURASI_PERIKSA')),
-        ts_ap2t: toText(g(row, 'TS_AP2T')), no_agenda: toText(g(row, 'NO_AGENDA')), tgl_sph: toDate(g(row, 'TANGGAL_SPH')),
-        tindaklanjut: toText(g(row, 'TINDAKLANJUT_PEMERIKSAAN')), nomor_meter: toText(g(row, 'NOMOR_METER')),
+        ts_ap2t: toText(g2(row, 'TS_AP2T', 'TS_AP2T_ID')), no_agenda: toText(g2(row, 'NO_AGENDA', 'NOAGENDA')),
+        tgl_sph: toDate(g2(row, 'TANGGAL_SPH', 'PENETAPAN_TANGGAL_SPH')),
+        tindaklanjut: toText(g2(row, 'TINDAKLANJUT_PEMERIKSAAN', 'TINDAK_LANJUT')), nomor_meter: toText(g(row, 'NOMOR_METER')),
         tahun_meter: th && th > 1980 && th < 2100 ? th : null,
       };
     } };
   }
   if (ds === 'paska') {
-    return { missing, sensitive, map(row) {
+    return { missing, sensitive, warn, map(row) {
       const idpel = toIdpel(g(row, 'IDPEL')); const blth = toBlth(g(row, 'BLTH'));
       if (!idpel || !blth) return null;
       return { idpel, blth, tarif: toText(g(row, 'TARIF')), daya: toInt(g(row, 'DAYA')), kwh: toNum(g(row, 'PEMKWH')),
@@ -150,7 +169,7 @@ export function makeMapper(ds, header) {
   }
   if (ds === 'pra') {
     // diringkas per IDPEL per bulan
-    return { missing, sensitive, aggregate: true, map(row) {
+    return { missing, sensitive, warn, aggregate: true, map(row) {
       const idpel = toIdpel(g(row, 'IDPEL')); const blth = toBlth(g(row, 'BULAN')) || toBlth(String(g(row, 'TGLBAYAR') || '').slice(0, 6));
       if (!idpel || !blth) return null;
       return { idpel, blth, daya: toInt(g(row, 'DAYA')), kwh: toNum(g(row, 'PEMKWH')) || 0,
@@ -158,7 +177,7 @@ export function makeMapper(ds, header) {
     } };
   }
   if (ds === 'dil') {
-    return { missing, sensitive, map(row) {
+    return { missing, sensitive, warn, map(row) {
       const idpel = toIdpel(g(row, 'IDPEL'));
       if (!idpel) return null;
       const pemb = toText(g(row, 'KET KDPEMBMETER'));
@@ -176,7 +195,7 @@ export function makeMapper(ds, header) {
     } };
   }
   if (ds === 'ts') {
-    return { missing, sensitive, map(row) {
+    return { missing, sensitive, warn, map(row) {
       const ag = toText(g(row, 'NO AGENDA'));
       if (!ag) return null;
       return { no_agenda: ag, idpel: toIdpel(g(row, 'IDPEL')), nama: toText(g(row, 'NAMA')), golongan: toText(g(row, 'GOLONGAN')),
@@ -187,7 +206,29 @@ export function makeMapper(ds, header) {
         rp_ujl: toNum(g(row, 'RP UJL')), tgl_register: toDate(g(row, 'TGL REGISTER')), no_sph: toText(g(row, 'NO SPH')), tgl_sph: toDate(g(row, 'TGL SPH')) };
     } };
   }
+  if (ds === 'ct') {
+    return { missing, sensitive, warn, map(row) {
+      const idpel = toIdpel(g(row, 'IDPEL')); const blth = toBlth(g(row, 'THBL'));
+      if (!idpel || !blth) return null;
+      const th = toInt(g(row, 'THN_BUAT_METER'));
+      return { idpel, blth, jml_ct: Math.max(1, toInt(g(row, 'JML_CT')) || 1), user_ct: toText(g(row, 'USER_PETUGAS_CT')),
+        merk: toText(g(row, 'MEREK_METER')), thn_meter: th && th > 1980 && th < 2100 ? th : null, nomor_meter: toText(g(row, 'NOMOR_METER')),
+        tgl_pasang: toDateX(g(row, 'TGLPASANG_KWH')), jml_p2tl: toInt(g(row, 'JML_P2TL')), beli_akhir: toDateX(g(row, 'BELI_TOKEN_AKHIR')) };
+    } };
+  }
   throw new Error('dataset tidak dikenal');
+}
+// Jenis layanan dari file pemeriksaan: hanya PRABAYAR / PASKABAYAR; selain itu dikosongkan (diisi dari DIL di database)
+function layanan(v) {
+  const s = String(v ?? '').trim().toUpperCase();
+  if (/PRA/.test(s)) return 'PRABAYAR';
+  if (/PAS[KC]A/.test(s)) return 'PASKABAYAR';
+  return null;
+}
+// Tanggal yang juga bisa berupa angka seri Excel dalam bentuk teks (hasil konversi .xls → CSV)
+function toDateX(v) {
+  if (typeof v === 'string' && /^\d{5}(\.\d+)?$/.test(v.trim())) return toDate(Number(v));
+  return toDate(v);
 }
 
 // Kumpulkan statistik untuk layar validasi
@@ -204,6 +245,7 @@ export function track(st, rec) {
   if (st.ds === 'dil') st.status[rec.status || '-'] = (st.status[rec.status || '-'] || 0) + 1;
   if (st.ds === 'ts') st.status[rec.golongan || '-'] = (st.status[rec.golongan || '-'] || 0) + 1;
   if (st.ds === 'paska') st.status[rec.kd || '-'] = (st.status[rec.kd || '-'] || 0) + 1;
+  if (st.ds === 'ct') { const k = String(rec.user_ct || '').toUpperCase() === 'VCC' ? 'VCC' : 'Lainnya'; st.status[k] = (st.status[k] || 0) + 1; st.extra.ct = (st.extra.ct || 0) + rec.jml_ct; }
   if ((st.ds === 'dil' || st.ds === 'pemeriksaan') && rec.lat !== null && rec.lon !== null) st.extra.koord = (st.extra.koord || 0) + 1;
   if (st.ds === 'dil') {
     if (rec.nama && rec.nama.includes('*')) st.extra.masking = (st.extra.masking || 0) + 1;
