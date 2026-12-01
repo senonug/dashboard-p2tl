@@ -13,7 +13,7 @@ const TURUN = new Set(['t20', 't50', 'nol1', 'nol2']);
 const KECIL = 10; // temuan < 10 = sampel kecil
 const W = { tinggi: '#e34948', sedang: '#eda100', rendah: '#B7BDC7', kecil: '#D5D9E0', base: '#0E1726' };
 
-const st = { from: null, to: null, data: null, mRow: 'ct', mCol: 'tok', kGol: '', kPola: '', kAll: false };
+const st = { from: null, to: null, data: null, mRow: 'ct', mCol: 'tok', kGol: '', kDist: '', kInd: [], kAll: false };
 const ym = (iso) => iso.slice(0, 7);
 const endOf = (m) => { const [y, mo] = m.split('-').map(Number); return new Date(Date.UTC(y, mo, 0)).toISOString().slice(0, 10); };
 
@@ -183,65 +183,147 @@ async function daftar(ctx, box, f, label, bukaProfil) {
 }
 
 // ---------- telusur balik ----------
-const POLA = [['', 'Semua pola'], ['ctj', 'Ada CT di jendela'], ['ct12', 'Ada CT dalam 12 bulan'], ['turun', 'Token turun / tidak beli'], ['ctturun', 'CT lalu token turun']];
+// ---------- telusur balik ----------
+const BLN = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+const avg = (a) => (a.length ? a.reduce((x, y) => x + y, 0) / a.length : null);
+// Ciri turunan satu kasus (dihitung sekali per kasus)
+function olahKasus(k) {
+  if (k._x) return k._x;
+  const tok = k.tok || [], ctm = k.ctm || [], vc = k.vccm || [];
+  const ubah = k.w0 > 0 && k.w1 !== null ? (k.w1 - k.w0) / k.w0 * 100 : null;
+  const dist = k.tok_b === 'olap0' ? 'olap0' : TURUN_BELI.has(k.tok_b) ? 'nol' : (k.tok_b === 't20' || k.tok_b === 't50') ? 'turun' : k.tok_b === 'stabil' ? 'stabil' : 'kurang';
+  const ctIdx = ctm.map((v, i) => (v > 0 ? i : -1)).filter((i) => i >= 0);
+  let setelahCt = null;
+  if (ctIdx.length) {
+    const f = ctIdx[0];
+    const seb = [], ses = [];
+    for (let i = Math.max(0, f - 3); i < f; i++) if (tok[i] !== null && tok[i] !== undefined) seb.push(+tok[i]);
+    for (let i = f; i <= Math.min(11, f + 2); i++) if (tok[i] !== null && tok[i] !== undefined) ses.push(+tok[i]);
+    const a = avg(seb), z = avg(ses);
+    if (a && z !== null) setelahCt = { a, z, pct: (z - a) / a * 100, bulan: f };
+  }
+  const x = {
+    dist, ubah, setelahCt,
+    berToken: !['na', 'olap0'].includes(k.tok_b),
+    berCt: ctm.some((v) => v !== null && v !== undefined),
+    ct12: ctIdx.length > 0, ctN: ctIdx.reduce((a, i) => a + ctm[i], 0),
+    vcc12: ctIdx.some((i) => vc[i]),
+    jarak: ctIdx.length ? 12 - ctIdx[ctIdx.length - 1] : null,
+  };
+  k._x = x;
+  return x;
+}
+const TURUN_BELI = new Set(['nol1', 'nol2']);
+const DIST = [['stabil', 'Stabil/naik', '#B4B2A9', '#2C2C2A'], ['turun', 'Turun', '#E24B4A', '#fff'], ['nol', 'Tidak beli', '#EF9F27', '#412402'], ['olap0', 'Tidak di OLAP', '#7F77DD', '#fff'], ['kurang', 'Data kurang', '#E4E7EC', '#5F5E5A']];
+// [kunci, label, kelompok, syarat, penyebut, keterangan penyebut]
+const IND = [
+  ['tt', 'Turun ≥20% atau tidak beli', 'tok', (k, x) => TURUN.has(k.tok_b), (k, x) => x.berToken, 'berdata token'],
+  ['t50', 'Turun ≥50%', 'tok', (k) => k.tok_b === 't50', (k, x) => x.berToken, 'berdata token'],
+  ['nol', 'Tidak beli ≥1 bulan', 'tok', (k) => TURUN_BELI.has(k.tok_b), (k, x) => x.berToken, 'berdata token'],
+  ['olap0', 'Tidak pernah ada di OLAP', 'tok', (k) => k.tok_b === 'olap0', () => true, ''],
+  ['jn40', 'Jam nyala < 40 jam', 'tok', (k) => k.jn !== null && k.jn < 40, (k) => k.jn !== null, 'berdata jam nyala'],
+  ['ct12', 'Ada CT dalam 12 bulan', 'ct', (k, x) => x.ct12, (k, x) => x.berCt, 'berdata CT'],
+  ['ct3', 'Ada CT dalam 3 bulan', 'ct', (k) => CT_ADA.has(k.ct_b), (k) => k.ct_b !== 'na', 'berdata CT'],
+  ['vcc', 'CT lewat VCC', 'ct', (k, x) => x.vcc12, (k, x) => x.berCt, 'berdata CT'],
+  ['ctt', 'Token turun ≥20% setelah CT', 'ct', (k, x) => x.setelahCt && x.setelahCt.pct <= -20, (k, x) => !!x.setelahCt, 'ber-CT dan berdata token'],
+];
+function lolosDasar(k) { return !st.kGol || k.gol === st.kGol; }
 function lolos(k) {
-  const ct12 = (k.ctm || []).some((v) => v > 0);
-  if (st.kGol && k.gol !== st.kGol) return false;
-  if (st.kPola === 'ctj') return CT_ADA.has(k.ct_b);
-  if (st.kPola === 'ct12') return ct12;
-  if (st.kPola === 'turun') return TURUN.has(k.tok_b);
-  if (st.kPola === 'ctturun') return CT_ADA.has(k.ct_b) && TURUN.has(k.tok_b);
+  if (!lolosDasar(k)) return false;
+  const x = olahKasus(k);
+  if (st.kDist && x.dist !== st.kDist) return false;
+  for (const key of st.kInd) { const ind = IND.find((i) => i[0] === key); if (ind && !ind[3](k, x)) return false; }
   return true;
 }
+function blthKe(tgl, mundur) { let y = +tgl.slice(0, 4), m = +tgl.slice(5, 7) - mundur; while (m < 1) { m += 12; y--; } return { y, m }; }
+function labelBln(tgl, mundur) { const { y, m } = blthKe(tgl, mundur); return `${BLN[m - 1]}${m === 1 ? ' ' + String(y).slice(2) : ''}`; }
 function spark(k) {
   const tok = k.tok || [], ctm = k.ctm || [], vc = k.vccm || [];
-  const mx = Math.max(1, ...tok.filter((v) => v !== null));
-  const cw = 15, h = 30;
+  let i0 = tok.findIndex((v) => v !== null && v !== undefined); if (i0 < 0) i0 = 9;
+  const idx = []; for (let i = i0; i < 12; i++) idx.push(i);
+  const ada = idx.filter((i) => tok[i] !== null && tok[i] !== undefined).length;
+  const mx = Math.max(1, ...idx.map((i) => +tok[i] || 0));
+  const cw = 15, h = 30, W = 12 * cw + 34;
+  const x0 = (12 - idx.length) * cw; // rata kanan: bulan terakhir selalu tepat sebelum garis P2TL
   let g = '';
-  tok.forEach((v, i) => {
-    const x = i * cw + 2;
-    if (v === null) g += `<rect x="${x}" y="${h - 6}" width="${cw - 4}" height="6" fill="#F0F2F5"/>`;
-    else if (v === 0) g += `<rect x="${x}" y="${h - 2}" width="${cw - 4}" height="2" fill="#B7BDC7"/>`;
-    else g += `<rect x="${x}" y="${h - (v / mx) * (h - 2)}" width="${cw - 4}" height="${(v / mx) * (h - 2)}" fill="${i >= 9 ? '#2a78d6' : '#86b6ef'}" rx="1.5"/>`;
+  idx.forEach((i, j) => {
+    const x = x0 + j * cw + 2, v = tok[i];
+    if (v === null || v === undefined) g += `<rect x="${x}" y="${h - 3}" width="${cw - 4}" height="3" fill="#F0F2F5"/>`;
+    else if (+v === 0) g += `<rect x="${x}" y="${h - 2}" width="${cw - 4}" height="2" fill="#B7BDC7"/>`;
+    else g += `<rect x="${x}" y="${h - (v / mx) * (h - 2)}" width="${cw - 4}" height="${(v / mx) * (h - 2)}" fill="${i >= 9 ? '#185FA5' : '#85B7EB'}" rx="1.5"/>`;
     const n = ctm[i] || 0;
-    for (let j = 0; j < Math.min(n, 3); j++) g += `<circle cx="${x + (cw - 4) / 2}" cy="${h + 5 + j * 5}" r="2.2" fill="${vc[i] ? '#e34948' : '#eda100'}"/>`;
+    for (let q = 0; q < Math.min(n, 3); q++) g += `<circle cx="${x + (cw - 4) / 2 + (q - (Math.min(n, 3) - 1) / 2) * 4}" cy="${h + 5}" r="2" fill="${vc[i] ? '#e34948' : '#eda100'}"/>`;
   });
-  const tip = tok.map((v, i) => `${12 - i} bln sblm: ${v === null ? 'OLAP belum ada' : v === 0 ? 'tidak beli' : num(v) + ' kWh'}${ctm[i] ? `, CT ${ctm[i]}×${vc[i] ? ' (VCC)' : ''}` : ''}`).join('\n');
-  if (k.tok_b === 'olap0' && !tok.some((v) => v > 0)) g += `<text x="${(12 * cw) / 2}" y="${h / 2 + 2}" font-size="10" text-anchor="middle" fill="#B42318">tidak pernah ada di OLAP</text>`;
-  return `<svg width="100%" height="${h + 16}" viewBox="0 0 ${12 * cw + 2} ${h + 16}" preserveAspectRatio="none" data-tip="${esc(tip)}" role="img" aria-label="Token dan CT 12 bulan sebelum pemeriksaan">${g}</svg>`;
+  const xp = 12 * cw + 4;
+  g += `<line x1="${xp}" y1="0" x2="${xp}" y2="${h}" stroke="#7F77DD" stroke-dasharray="2 2"/><text x="${xp + 3}" y="9" font-size="8.5" fill="#534AB7">P2TL</text>`;
+  g += `<text x="${x0 + 2}" y="${h + 16}" font-size="9" fill="#888780">${labelBln(k.tgl, 12 - idx[0])}</text><text x="${12 * cw}" y="${h + 16}" font-size="9" fill="#888780" text-anchor="end">${labelBln(k.tgl, 1)}</text>`;
+  if (k.tok_b === 'olap0' && !tok.some((v) => v > 0)) g += `<text x="${x0 + (12 * cw - x0) / 2}" y="${h / 2 + 2}" font-size="9.5" text-anchor="middle" fill="#534AB7">tidak pernah ada di OLAP</text>`;
+  else if (ada < 3) g += `<text x="${Math.max(4, x0 - 4)}" y="${h / 2 + 2}" font-size="9" text-anchor="${x0 > 60 ? 'end' : 'start'}" fill="#888780">data token baru ${ada} bulan</text>`;
+  const tip = idx.map((i) => `${labelBln(k.tgl, 12 - i)}: ${tok[i] === null || tok[i] === undefined ? 'OLAP belum ada' : +tok[i] === 0 ? 'tidak beli' : num(tok[i]) + ' kWh'}${ctm[i] ? `, CT ${ctm[i]}×${vc[i] ? ' (VCC)' : ''}` : ''}`).join('\n');
+  return `<svg width="100%" height="${h + 20}" viewBox="0 0 ${W} ${h + 20}" data-tip="${esc(tip)}" role="img" aria-label="Token dan CT sebelum pemeriksaan">${g}</svg>`;
+}
+function labelPola(k, x) {
+  const L = [];
+  if (k.tok_b === 'olap0') L.push(['olap', 'Tidak pernah ada di OLAP']);
+  else if (k.tok_b === 'nol2') L.push(['crit', 'Tidak beli ≥2 bln']);
+  else if (k.tok_b === 'nol1') L.push(['crit', 'Tidak beli 1 bln']);
+  else if (k.tok_b === 't50' || k.tok_b === 't20') L.push(['crit', `Turun ${num(Math.abs(x.ubah ?? 0))}%`]);
+  else if (k.tok_b === 'stabil') L.push(x.ubah !== null && x.ubah >= 20 ? ['good', `Naik ${num(x.ubah)}%`] : ['', 'Stabil']);
+  else L.push(['', 'Data token kurang']);
+  if (x.ct12) L.push([x.vcc12 ? 'crit' : 'warn', `CT ${num(x.ctN)}×${x.vcc12 ? ' VCC' : ''}`]);
+  if (k.jn !== null && k.jn < 40 && k.tok_b !== 'olap0') L.push(['warn', `Jam nyala ${num(k.jn)}`]);
+  return L.map(([c, t]) => `<span class="chip ${c}">${esc(t)}</span>`).join('');
+}
+function kartuKasus(k, i) {
+  const x = olahKasus(k);
+  const janggal = (+k.rupiah_ts || 0) >= 1e9;
+  const kosong = [9, 10, 11].filter((i) => (k.tok || [])[i] === null || (k.tok || [])[i] === undefined).map((i) => labelBln(k.tgl, 12 - i));
+  const tokLine = k.tok_b === 'olap0' ? '0 kWh tercatat di OLAP' : k.tok_b === 'na' ? (kosong.length ? `OLAP ${kosong.join(', ')} belum diunggah` : '') : k.w0 !== null && k.w1 !== null
+    ? `3 bln: ${num(k.w0)} → ${num(k.w1)} kWh${x.ubah !== null ? ` (${x.ubah >= 0 ? '+' : '−'}${num(Math.abs(x.ubah))}%)` : ''}` : '';
+  const ct = x.setelahCt ? `<span class="ktl" style="color:${x.setelahCt.pct <= -20 ? '#B42318' : 'var(--muted)'}">Setelah CT ${labelBln(k.tgl, 12 - x.setelahCt.bulan)}: ${num(x.setelahCt.a)} → ${num(x.setelahCt.z)} kWh (${x.setelahCt.pct >= 0 ? '+' : '−'}${num(Math.abs(x.setelahCt.pct))}%)</span>` : '';
+  return `<button type="button" class="ktile${janggal ? ' kwarn' : ''}" data-k="${i}" title="Buka profil ${esc(k.idpel)}">
+      <span class="kth"><span class="mono">${esc(k.idpel)}</span><span class="chip crit">${esc(k.gol)}</span></span>
+      <span class="kts">${tglPendek(k.tgl)}${k.nama ? ' · ' + esc(k.nama) : ''}</span>
+      <span class="ktag">${labelPola(k, x)}</span>
+      ${tokLine ? `<span class="ktl">${esc(tokLine)}</span>` : ''}${ct}
+      ${spark(k)}
+      <span class="ktf"><span${janggal ? ' style="color:#8A5A00;font-weight:700"' : ''}>${k.rupiah_ts ? 'TS ' + rp(k.rupiah_ts) : 'TS –'}${janggal ? ' ⚠ cek data' : ''}</span><span class="pklink">Profil →</span></span></button>`;
 }
 function telusur(d) {
   const gol = [...new Set(d.kasus.map((k) => k.gol))].sort();
+  const dasar = d.kasus.filter(lolosDasar);
+  dasar.forEach(olahKasus);
   const ks = d.kasus.filter(lolos);
-  const adaCt = ks.filter((k) => (k.ctm || []).some((v) => v !== null));
-  const ct12 = adaCt.filter((k) => k.ctm.some((v) => v > 0));
-  const adaTok = ks.filter((k) => k.tok_b !== 'na');
-  const turun = adaTok.filter((k) => TURUN.has(k.tok_b));
-  const jarak = ct12.map((k) => { let i = 11; while (i >= 0 && !(k.ctm[i] > 0)) i--; return 12 - i; });
-  const rata = jarak.length ? jarak.reduce((a, b) => a + b, 0) / jarak.length : null;
+  const nDist = Object.fromEntries(DIST.map(([kk]) => [kk, dasar.filter((k) => k._x.dist === kk).length]));
+  const bar = dasar.length ? `<div class="kdist">${DIST.filter(([kk]) => nDist[kk]).map(([kk, l, bg, fg]) => `<button type="button" data-dist="${kk}" class="${st.kDist === kk ? 'on' : ''}" style="flex:${nDist[kk]};background:${bg};color:${fg}" data-tip="${esc(`${l}: ${num(nDist[kk])} dari ${num(dasar.length)} kasus — klik untuk menyaring`)}">${esc(l)} ${num(nDist[kk])}</button>`).join('')}</div>` : '';
+  const indBtn = (grp) => IND.filter((r) => r[2] === grp).map(([key, lab, , cek, pen, ket]) => {
+    const den = dasar.filter((k) => pen(k, k._x)), n = den.filter((k) => cek(k, k._x)).length;
+    const on = st.kInd.includes(key);
+    return `<button type="button" class="kind${on ? ' on' : ''}" data-ind="${key}" ${den.length ? '' : 'disabled'}><b>${num(n)}${den.length ? ' · ' + pct(n / den.length * 100, 0) : ''}</b><span>${esc(lab)}</span><small>${den.length ? `dari ${num(den.length)} kasus${ket ? ' ' + ket : ''}` : 'belum ada data'}</small></button>`;
+  }).join('');
+  const jr = dasar.map((k) => k._x.jarak).filter((v) => v !== null);
+  const jarak = `<div class="kind info"><b>${jr.length >= 3 ? num(avg(jr), 1) + ' bln' : '–'}</b><span>Jarak CT terakhir ke P2TL</span><small>${jr.length >= 3 ? `rata-rata dari ${num(jr.length)} kasus` : jr.length ? `terlalu sedikit kasus (${num(jr.length)})` : 'belum ada kasus ber-CT'}</small></div>`;
+  const aktif = [...(st.kDist ? [DIST.find((r) => r[0] === st.kDist)[1]] : []), ...st.kInd.map((key) => IND.find((r) => r[0] === key)[1])];
   const tampil = st.kAll ? ks : ks.slice(0, 12);
-  const chips = [`${num(ks.length)} kasus temuan`, adaCt.length ? `${pct(ct12.length / adaCt.length * 100, 0)} ada CT dalam 12 bulan sebelumnya (dari ${num(adaCt.length)} kasus yang punya data CT)` : 'Data CT belum mencakup kasus ini',
-    adaTok.length ? `${pct(turun.length / adaTok.length * 100, 0)} token turun ≥20% atau tidak beli (dari ${num(adaTok.length)} kasus yang punya data token)` : '',
-    rata !== null ? `CT terakhir rata-rata ${num(rata, 1)} bulan sebelum pemeriksaan` : ''].filter(Boolean);
-  const tiles = tampil.map((k, i) => `<button type="button" class="ktile" data-k="${i}" title="Buka profil ${esc(k.idpel)}">
-      <span class="kth"><span class="mono">${esc(k.idpel)}</span><span class="chip crit">${esc(k.gol)}</span></span>
-      <span class="kts">${tglPendek(k.tgl)}${k.nama ? ' · ' + esc(k.nama) : ''}</span>
-      ${spark(k)}
-      <span class="ktf"><span>${k.rupiah_ts ? rp(k.rupiah_ts) : 'TS –'}</span><span class="pklink">Profil →</span></span></button>`).join('');
-  return card('Telusur balik kasus temuan', 'Token (batang) dan Clear Tamper (titik merah = VCC, kuning = petugas) 12 bulan sebelum setiap temuan, kasus terbaru lebih dulu. Batang biru tua = 3 bulan jendela; kotak abu = OLAP belum ada; garis abu = tidak beli. Klik kartu untuk membuka profil.',
+  return card('Telusur balik kasus temuan', 'Token dan Clear Tamper sebelum setiap temuan prabayar, kasus terbaru lebih dulu. Klik bagian batang atau indikator untuk menyaring kartu (bisa digabung); klik kartu untuk membuka profil.',
     `<div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end">
        <div class="fld"><label for="kgol">GOLONGAN</label><select id="kgol"><option value="">Semua golongan</option>${gol.map((g) => `<option ${st.kGol === g ? 'selected' : ''}>${esc(g)}</option>`).join('')}</select></div>
-       <div class="fld"><label for="kpol">POLA</label><select id="kpol">${POLA.map(([k, l]) => `<option value="${k}" ${st.kPola === k ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
-       <div style="display:flex;gap:6px;flex-wrap:wrap;flex:1 1 320px;padding-bottom:4px">${chips.map((c) => `<span class="chip" style="white-space:normal">${esc(c)}</span>`).join('')}</div></div>
-     ${ks.length ? `<div class="kgrid">${tiles}</div>
-       ${ks.length > tampil.length ? `<div><button class="btn sm" type="button" id="kall">Tampilkan semua ${num(ks.length)} kasus</button></div>` : ''}` : empty('Tidak ada kasus temuan dengan pola ini pada periode terpilih.')}`, 'id="ptel"');
+       <div style="flex:1 1 320px;min-width:0"><div style="font-size:12.5px;margin-bottom:4px"><b>${num(dasar.length)} kasus temuan${st.kGol ? ' ' + esc(st.kGol) : ''}</b> — pola token 3 bulan sebelum pemeriksaan:</div>${bar}</div></div>
+     <div class="kgrp">PEMBELIAN TOKEN SEBELUM P2TL</div><div class="kinds">${indBtn('tok')}</div>
+     <div class="kgrp">CLEAR TAMPER SEBELUM P2TL</div><div class="kinds">${indBtn('ct')}${jarak}</div>
+     ${aktif.length ? `<div class="kaktif"><span>Menampilkan ${num(ks.length)} kasus: <b>${esc(aktif.join(' + '))}</b></span><button type="button" class="pklink" id="khapus">Hapus saringan</button></div>` : ''}
+     ${ks.length ? `<div class="kgrid">${tampil.map(kartuKasus).join('')}</div>
+       ${ks.length > tampil.length ? `<div><button class="btn sm" type="button" id="kall">Tampilkan semua ${num(ks.length)} kasus</button></div>` : ''}` : empty('Tidak ada kasus temuan yang memenuhi saringan ini.')}
+     <div class="klegend"><span><i style="background:#85B7EB"></i>token sebelumnya</span><span><i style="background:#185FA5"></i>3 bulan jendela</span><span><i style="background:#B7BDC7;height:2px"></i>tidak beli</span><span>● CT (merah = VCC, kuning = petugas)</span><span style="color:#534AB7">┆ P2TL = bulan pemeriksaan</span></div>`, 'id="ptel"');
 }
 function ikatTelusur(ctx, box, d, bukaProfil) {
   const el = box.querySelector('#ptel'); if (!el) return;
-  const ulang = () => { el.outerHTML = telusur(d); ikatTelusur(ctx, box, d, bukaProfil); };
-  el.querySelector('#kgol').onchange = (e) => { st.kGol = e.target.value; st.kAll = false; ulang(); };
-  el.querySelector('#kpol').onchange = (e) => { st.kPola = e.target.value; st.kAll = false; ulang(); };
-  const ka = el.querySelector('#kall'); if (ka) ka.onclick = () => { st.kAll = true; ulang(); };
+  const ulang = () => { st.kAll = false; el.outerHTML = telusur(d); ikatTelusur(ctx, box, d, bukaProfil); };
+  el.querySelector('#kgol').onchange = (e) => { st.kGol = e.target.value; ulang(); };
+  el.querySelectorAll('[data-dist]').forEach((b) => { b.onclick = () => { st.kDist = st.kDist === b.dataset.dist ? '' : b.dataset.dist; ulang(); }; });
+  el.querySelectorAll('[data-ind]').forEach((b) => { b.onclick = () => { const k = b.dataset.ind; st.kInd = st.kInd.includes(k) ? st.kInd.filter((x) => x !== k) : [...st.kInd, k]; ulang(); }; });
+  const kh = el.querySelector('#khapus'); if (kh) kh.onclick = () => { st.kDist = ''; st.kInd = []; ulang(); };
+  const ka = el.querySelector('#kall'); if (ka) ka.onclick = () => { st.kAll = true; el.outerHTML = telusur(d); ikatTelusur(ctx, box, d, bukaProfil); };
   const ks = d.kasus.filter(lolos);
   el.querySelectorAll('[data-k]').forEach((tr) => { tr.onclick = () => bukaProfil(ks[+tr.dataset.k].idpel); });
 }

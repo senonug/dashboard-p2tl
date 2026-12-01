@@ -188,7 +188,11 @@ function chart(d, s) {
     const c = s.CT.get(b);
     if (c) {
       const k = +c.jml_ct || 1, col = isVcc(c.user_ct) ? WARNA.vcc : WARNA.ptg, per = Math.max(2, Math.floor((cw - 4) / 8));
-      const tip = esc(`${blthLabel(b)}: ${k} kali CT ${isVcc(c.user_ct) ? 'lewat VCC (command center)' : `oleh petugas ${c.user_ct || ''}`}`);
+      const seb = [1, 2, 3].map((q) => s.tok(addB(b, -q))).filter((v) => v !== null);
+      const ses = [0, 1, 2].map((q) => s.tok(addB(b, q))).filter((v) => v !== null);
+      const ra = seb.length ? seb.reduce((x, y) => x + y, 0) / seb.length : null, rz = ses.length ? ses.reduce((x, y) => x + y, 0) / ses.length : null;
+      const ubahCt = ra && rz !== null ? ` · token 3 bln sebelum → sesudah: ${num(ra)} → ${num(rz)} kWh (${rz >= ra ? '+' : '−'}${num(Math.abs((rz - ra) / ra * 100))}%)` : ' · data token sebelum/sesudah belum lengkap';
+      const tip = esc(`${blthLabel(b)}: ${k} kali CT ${isVcc(c.user_ct) ? 'lewat VCC (command center)' : `oleh petugas ${c.user_ct || ''}`}${ubahCt}`);
       const tampil = Math.min(k, per * 2);
       for (let j = 0; j < tampil; j++) g += `<circle cx="${x + cw / 2 - ((Math.min(k, per) - 1) * 8) / 2 + (j % per) * 8}" cy="${ctY + Math.floor(j / per) * 9}" r="3.4" fill="${col}" data-tip="${tip}"/>`;
       if (k > tampil) g += `<text x="${x + cw / 2}" y="${ctY + 24}" font-size="10" text-anchor="middle" fill="${col}" data-tip="${tip}">${k}×</text>`;

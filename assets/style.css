@@ -486,3 +486,23 @@ table.tbl { width: 100%; border-collapse: collapse; font-size: 13px; }
 .ktf > span:first-child { font-family: var(--mono); }
 .ktf .pklink { font-size: 11.5px; }
 .btn.pulse { box-shadow: 0 0 0 3px rgba(237,161,0,.45); }
+
+/* Telusur balik v1.9c4: distribusi, indikator, kartu */
+.kdist { display: flex; height: 24px; border-radius: 6px; overflow: hidden; gap: 1px; }
+.kdist button { border: 0; font: inherit; font-size: 11px; padding: 0 6px; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; min-width: 18px; }
+.kdist button.on { outline: 3px solid #0E1726; outline-offset: -3px; font-weight: 700; }
+.kdist button:hover { filter: brightness(.95); }
+.kgrp { font-size: 11px; font-weight: 700; color: var(--muted); letter-spacing: .03em; margin-top: 4px; }
+.kinds { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 6px; }
+.kind { display: flex; flex-direction: column; gap: 1px; text-align: left; border: 1px solid var(--line); border-radius: 8px; padding: 7px 10px; background: #fff; cursor: pointer; font: inherit; min-width: 0; color: var(--ink); }
+.kind b { font-family: var(--mono); font-size: 15px; } .kind span { font-size: 11.5px; color: var(--muted); } .kind small { font-size: 10.5px; color: #9AA3B2; }
+.kind:hover:not([disabled]):not(.info) { border-color: var(--pri); }
+.kind.on { border: 1.5px solid var(--pri); background: var(--pri-l); } .kind.on span, .kind.on b { color: var(--pri-d); }
+.kind[disabled] { opacity: .5; cursor: default; } .kind.info { cursor: default; background: #FAFBFC; }
+.kaktif { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 7px 12px; border-radius: 8px; background: var(--pri-l); color: var(--pri-d); font-size: 12.5px; }
+.ktag { display: flex; gap: 4px; flex-wrap: wrap; } .ktag .chip { font-size: 10.5px; padding: 1px 7px; }
+.chip.olap { background: #EEEDFE; color: #3C3489; }
+.ktl { font-size: 11px; font-family: var(--mono); color: var(--muted); }
+.ktile.kwarn { border-color: #EDA100; }
+.klegend { display: flex; gap: 12px; flex-wrap: wrap; font-size: 11px; color: var(--muted); }
+.klegend i { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 4px; vertical-align: middle; }
