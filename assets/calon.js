@@ -1,6 +1,7 @@
 // Tab "Calon TO prabayar" halaman Prabayar (v1.9c).
 // Data dari f_calon_pra (tabel calon_pra) dan f_calon_pra_bobot (bobot + uji mundur).
 import { esc, num, pct, kpi, card, grid, empty, tglPendek, blthLabel, title, exportXlsx } from './ui.js';
+import { P } from './bersama.js';
 
 const CEK = [
   ['ct_min', 'CT ≥ {v} kali dalam 3 bulan', 2, 1, 20],
@@ -39,14 +40,18 @@ function param(extra = {}) {
   if (st.q) p.q = st.q;
   return { ...p, limit: PER, offset: st.hal * PER, ...extra };
 }
+// Data daftar + bobot; disimpan sementara di browser (kunci = parameter), jadi kembali ke tab ini instan
+export function muatCalon(ctx) {
+  const p = param();
+  const pb = { ...p }; delete pb.limit; delete pb.offset; delete pb.belum_bulan; delete pb.hanya_lolos; delete pb.kec; delete pb.gardu; delete pb.kategori; delete pb.q;
+  return Promise.all([ctx.rpc('f_calon_pra', { p }), ctx.rpc('f_calon_pra_bobot', { p: pb })]);
+}
 const cekAktif = () => CEK.some(([k]) => st.cek[k] && st.cek[k].on);
 
 export async function calonTab(ctx, box, bukaProfil) {
   box.innerHTML = '<div class="loading"><span class="spin"></span>Memuat calon TO…</div>';
-  const p = param();
-  const pb = { ...p }; delete pb.limit; delete pb.offset; delete pb.belum_bulan; delete pb.hanya_lolos; delete pb.kec; delete pb.gardu; delete pb.kategori; delete pb.q;
   let d, b;
-  try { [d, b] = await Promise.all([ctx.rpc('f_calon_pra', { p }, { cache: false }), ctx.rpc('f_calon_pra_bobot', { p: pb })]); }
+  try { [d, b] = await muatCalon(ctx); }
   catch (e) {
     box.innerHTML = /f_calon_pra/.test(e.message) ? '<div class="note warn">Fungsi Calon TO prabayar belum terpasang di database. Admin perlu menjalankan <b>supabase/update-v1.9c.sql</b> di Supabase SQL Editor.</div>' : `<div class="note warn">${esc(e.message)}</div>`;
     return;
@@ -209,5 +214,5 @@ function ikat(ctx, box, d, bukaProfil) {
     dl.disabled = false;
   };
   const hit = box.querySelector('#chit');
-  if (hit) hit.onclick = async () => { hit.disabled = true; hit.textContent = 'Menghitung… (±30 detik)'; try { await ctx.rpc('f_hitung_pola_pra', {}, { cache: false }); await ctx.refresh(); calonTab(ctx, box, bukaProfil); } catch (e) { hit.textContent = 'Gagal: ' + e.message; } };
+  if (hit) hit.onclick = async () => { hit.disabled = true; hit.textContent = 'Menghitung… (±30 detik)'; try { await ctx.rpc('f_hitung_pola_pra', {}, { cache: false }); await ctx.refresh(); P.gen++; calonTab(ctx, box, bukaProfil); } catch (e) { hit.textContent = 'Gagal: ' + e.message; } };
 }

@@ -13,7 +13,7 @@ export const TURUN = new Set(['t20', 't50', 'nol1', 'nol2']);
 export const KECIL = 10; // temuan < 10 = sampel kecil
 
 // Pilihan periode dan golongan, dipakai bersama kedua tab
-export const P = { from: null, to: null, gol: '' };
+export const P = { from: null, to: null, gol: '', v: 0, gen: 0 }; // v naik setiap pilihan berubah (tab lain digambar ulang saat dibuka)
 export const ym = (iso) => iso.slice(0, 7);
 export const endOf = (m) => { const [y, mo] = m.split('-').map(Number); return new Date(Date.UTC(y, mo, 0)).toISOString().slice(0, 10); };
 export const rentangBln = (a, z) => { const f = (m) => blthLabel(Number(m.replace('-', ''))); return a === z ? f(a) : `${f(a)} – ${f(z)}`; };
@@ -48,13 +48,13 @@ export function ikatPeriode(ctx, box, ulang) {
     let a = f.querySelector('[data-p="from"]').value, z = f.querySelector('[data-p="to"]').value;
     if (!a || !z) return;
     if (a > z) [a, z] = [z, a];
-    P.from = a; P.to = z; P.gol = f.querySelector('[data-p="gol"]').value;
+    P.from = a; P.to = z; P.gol = f.querySelector('[data-p="gol"]').value; P.v++;
     ulang();
   };
   f.querySelector('[data-p="gol"]').onchange = () => f.requestSubmit();
   const h = f.querySelector('[data-hitung]');
   if (h) h.onclick = async () => {
     h.disabled = true; h.textContent = 'Menghitung… (±30 detik)';
-    try { await ctx.rpc('f_hitung_pola_pra', {}, { cache: false }); await ctx.refresh(); ulang(); } catch (e) { h.textContent = 'Gagal: ' + e.message; h.disabled = false; }
+    try { await ctx.rpc('f_hitung_pola_pra', {}, { cache: false }); await ctx.refresh(); P.gen++; ulang(); } catch (e) { h.textContent = 'Gagal: ' + e.message; h.disabled = false; }
   };
 }

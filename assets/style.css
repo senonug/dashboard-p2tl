@@ -551,3 +551,5 @@ table.tbl { width: 100%; border-collapse: collapse; font-size: 13px; }
   .strow .stfun::before { content: 'Saat ini: '; font-family: var(--sans, inherit); color: var(--muted); font-size: 11px; }
 }
 @media (max-width: 760px) { .strow .stlf { grid-row: 1; grid-column: 2; } }
+#ptab > .ppane { display: flex; flex-direction: column; gap: 18px; }
+#ptab > .ppane[hidden] { display: none; }

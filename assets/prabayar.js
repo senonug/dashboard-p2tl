@@ -1,9 +1,10 @@
-// Halaman Prabayar (v1.9a): Profil pelanggan prabayar — token per bulan, Clear Tamper, dan riwayat pemeriksaan.
+// Halaman Prabayar: kerangka tab + Profil pelanggan prabayar (token per bulan, Clear Tamper, riwayat pemeriksaan).
 // Pola temuan di pola.js (v1.9b), Calon TO prabayar di calon.js (v1.9c).
 import { esc, num, rp, kpi, card, grid, table, empty, legend, tglPendek, blthLabel, golChip, title } from './ui.js';
 import { polaTab, setTelusur } from './pola.js';
 import { statistikTab } from './statistik.js';
-import { calonTab, setCalonCek } from './calon.js';
+import { calonTab, setCalonCek, muatCalon } from './calon.js';
+import { P, ambilPola } from './bersama.js';
 
 let tab = 'profil';
 let lastId = null;
@@ -17,24 +18,61 @@ const blthOf = (iso) => Number(iso.slice(0, 4) + iso.slice(5, 7));
 const isVcc = (u) => String(u || '').trim().toUpperCase() === 'VCC';
 const WARNA = { kwh: '#2a78d6', tidak: '#B7BDC7', vcc: '#e34948', ptg: '#eda100', temuan: '#6250d6', sesuai: '#9AA3B2' };
 
+// Panel tiap tab disimpan: pindah ke tab yang sudah pernah dibuka tidak menggambar ulang (v1.9c6).
+const TABS = [['pola', 'Pola temuan'], ['statistik', 'Statistik tanda'], ['calon', 'Calon TO prabayar'], ['profil', 'Profil pelanggan']];
+const PN = { ctx: null, el: {}, versi: {}, gulir: {}, profilId: undefined, nav: null };
+
 export async function prabayar(ctx) {
   const qs = new URLSearchParams(location.hash.split('?')[1] || '');
   if (qs.get('id')) { tab = 'profil'; lastId = qs.get('id'); }
-  const tabs = [['pola', 'Pola temuan'], ['statistik', 'Statistik tanda'], ['calon', 'Calon TO prabayar'], ['profil', 'Profil pelanggan']];
-  ctx.el.innerHTML = `<div class="seg" role="tablist" aria-label="Bagian halaman prabayar">${tabs.map(([k, t]) => `<button type="button" role="tab" data-t="${k}" class="${tab === k ? 'on' : ''}" aria-selected="${tab === k}">${t}</button>`).join('')}</div>
-    <div id="ptab" style="display:flex;flex-direction:column;gap:18px"></div>`;
-  ctx.el.querySelectorAll('[data-t]').forEach((b) => { b.onclick = () => { tab = b.dataset.t; try { history.replaceState(null, '', '#/prabayar'); } catch (e) { /* abaikan */ } prabayar(ctx); }; });
-  const box = ctx.el.querySelector('#ptab');
-  const pindah = (t) => { tab = t; try { history.replaceState(null, '', '#/prabayar'); } catch (e) { /* abaikan */ } prabayar(ctx); window.scrollTo(0, 0); };
-  const nav = {
-    profil: (id) => { lastId = id; pindah('profil'); },
-    kasus: (f) => { setTelusur(f); pindah('pola'); },
-    calon: (cek, label) => { setCalonCek(cek, label); pindah('calon'); },
+  if (PN.ctx !== ctx) {
+    bangun(ctx);
+    // muat data tab lain di latar belakang agar tab berikutnya sudah siap
+    setTimeout(() => { if (ctx.alive()) muatLatar(ctx); }, 300);
+  }
+  await tampilkan(ctx, tab);
+}
+
+function bangun(ctx) {
+  PN.ctx = ctx; PN.el = {}; PN.versi = {}; PN.gulir = {}; PN.profilId = undefined;
+  ctx.el.innerHTML = `<div class="seg" role="tablist" aria-label="Bagian halaman prabayar">${TABS.map(([k, t]) => `<button type="button" role="tab" data-t="${k}">${t}</button>`).join('')}</div>
+    <div id="ptab">${TABS.map(([k]) => `<div class="ppane" data-pane="${k}" hidden></div>`).join('')}</div>`;
+  for (const [k] of TABS) PN.el[k] = ctx.el.querySelector(`[data-pane="${k}"]`);
+  ctx.el.querySelectorAll('[data-t]').forEach((b) => { b.onclick = () => pindah(ctx, b.dataset.t, false); });
+  PN.nav = {
+    profil: (id) => { lastId = id; pindah(ctx, 'profil', true); },
+    kasus: (f) => { setTelusur(f); PN.versi.pola = -1; pindah(ctx, 'pola', true); },
+    calon: (cek, label) => { setCalonCek(cek, label); PN.versi.calon = -1; pindah(ctx, 'calon', true); },
   };
-  if (tab === 'pola') { await polaTab(ctx, box, nav); return; }
-  if (tab === 'statistik') { await statistikTab(ctx, box, nav); return; }
-  if (tab === 'calon') { await calonTab(ctx, box, nav.profil); return; }
-  await profil(ctx, box);
+}
+
+function pindah(ctx, t, keAtas) {
+  PN.gulir[tab] = window.scrollY;
+  tab = t;
+  try { history.replaceState(null, '', t === 'profil' && lastId ? `#/prabayar?id=${encodeURIComponent(lastId)}` : '#/prabayar'); } catch (e) { /* abaikan */ }
+  tampilkan(ctx, t, keAtas);
+}
+
+async function tampilkan(ctx, t, keAtas = false) {
+  ctx.el.querySelectorAll('[data-t]').forEach((b) => { const on = b.dataset.t === t; b.classList.toggle('on', on); b.setAttribute('aria-selected', on); });
+  for (const [k] of TABS) PN.el[k].hidden = k !== t;
+  const box = PN.el[t];
+  const kunci = t === 'profil' ? lastId : t === 'calon' ? `c${P.gen}` : `${P.v}-${P.gen}`;
+  const perlu = !box.dataset.ok || PN.versi[t] !== kunci;
+  // kembalikan posisi gulir tab ini (tab baru / dibuka dari tautan mulai dari atas)
+  window.scrollTo(0, keAtas || perlu ? 0 : PN.gulir[t] || 0);
+  if (!perlu) return;
+  box.dataset.ok = '1'; PN.versi[t] = kunci;
+  if (t === 'pola') await polaTab(ctx, box, PN.nav);
+  else if (t === 'statistik') await statistikTab(ctx, box, PN.nav);
+  else if (t === 'calon') await calonTab(ctx, box, PN.nav.profil);
+  else await profil(ctx, box);
+}
+
+function muatLatar(ctx) {
+  const tangkap = (p) => p && p.catch && p.catch(() => {});
+  tangkap(ambilPola(ctx).then((d) => (d && d.min ? tangkap(ctx.rpc('f_kondisi_pra', { p_gol: P.gol || null })) : null)));
+  tangkap(muatCalon(ctx));
 }
 
 // ---------- Profil pelanggan ----------
