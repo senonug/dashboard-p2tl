@@ -2,6 +2,7 @@
 // Data dari f_calon_pra (tabel calon_pra) dan f_calon_pra_bobot (bobot + uji mundur).
 import { esc, num, pct, kpi, card, grid, empty, tglPendek, blthLabel, title, exportXlsx } from './ui.js';
 import { P } from './bersama.js';
+import { contohAktif, contohTab, setContoh, ambilPolaTim, polaTimCard, ikatPolaTim } from './contoh.js';
 
 const CEK = [
   ['ct_min', 'CT ≥ {v} kali dalam 3 bulan', 2, 1, 20],
@@ -21,7 +22,7 @@ const PER = 50;
 
 const simpan = (k, v) => { try { localStorage.setItem('p2tl_calon_' + k, JSON.stringify(v)); } catch (e) { /* abaikan */ } };
 const baca = (k, d) => { try { const v = localStorage.getItem('p2tl_calon_' + k); return v ? JSON.parse(v) : d; } catch (e) { return d; } };
-const st = { cek: baca('cek', {}), hanya: baca('hanya', false), kec: '', gardu: '', kat: '', q: '', hal: 0, dari: '' };
+const st = { cek: baca('cek', {}), hanya: baca('hanya', false), pola: baca('pola', null), kec: '', gardu: '', kat: '', q: '', hal: 0, dari: '' };
 
 // Dipanggil dari tab Statistik tanda: terapkan ceklis yang sesuai dengan kelompok tanda
 export function setCalonCek(cek, label = '') {
@@ -34,6 +35,7 @@ function param(extra = {}) {
   const p = {};
   for (const [k, , def] of CEK) { const c = st.cek[k]; if (c && c.on) p[k] = def === undefined ? true : Number(c.v ?? def); }
   if (st.hanya) p.hanya_lolos = true;
+  if (st.pola) p.pola = st.pola;
   if (st.kec) p.kec = st.kec;
   if (st.gardu) p.gardu = st.gardu;
   if (st.kat) p.kategori = st.kat;
@@ -43,15 +45,20 @@ function param(extra = {}) {
 // Data daftar + bobot; disimpan sementara di browser (kunci = parameter), jadi kembali ke tab ini instan
 export function muatCalon(ctx) {
   const p = param();
-  const pb = { ...p }; delete pb.limit; delete pb.offset; delete pb.belum_bulan; delete pb.hanya_lolos; delete pb.kec; delete pb.gardu; delete pb.kategori; delete pb.q;
+  const pb = { ...p }; delete pb.limit; delete pb.offset; delete pb.belum_bulan; delete pb.hanya_lolos; delete pb.kec; delete pb.gardu; delete pb.kategori; delete pb.q; delete pb.pola;
   return Promise.all([ctx.rpc('f_calon_pra', { p }), ctx.rpc('f_calon_pra_bobot', { p: pb })]);
 }
-const cekAktif = () => CEK.some(([k]) => st.cek[k] && st.cek[k].on);
+const cekAktif = () => !!st.pola || CEK.some(([k]) => st.cek[k] && st.cek[k].on);
 
 export async function calonTab(ctx, box, bukaProfil) {
+  if (contohAktif('pra')) {
+    await contohTab(ctx, box, 'pra', { bukaProfil, kembali: () => calonTab(ctx, box, bukaProfil),
+      pakaiPola: (id) => { st.pola = id; st.hanya = true; st.hal = 0; simpan('pola', st.pola); simpan('hanya', st.hanya); calonTab(ctx, box, bukaProfil); } });
+    return;
+  }
   box.innerHTML = '<div class="loading"><span class="spin"></span>Memuat calon TO…</div>';
-  let d, b;
-  try { [d, b] = await muatCalon(ctx); }
+  let d, b, pl;
+  try { [[d, b], pl] = await Promise.all([muatCalon(ctx), ambilPolaTim(ctx, 'pra')]); }
   catch (e) {
     box.innerHTML = /f_calon_pra/.test(e.message) ? '<div class="note warn">Fungsi Calon TO prabayar belum terpasang di database. Admin perlu menjalankan <b>supabase/update-v1.9c.sql</b> di Supabase SQL Editor.</div>' : `<div class="note warn">${esc(e.message)}</div>`;
     return;
@@ -59,8 +66,14 @@ export async function calonTab(ctx, box, bukaProfil) {
   if (!ctx.alive()) return;
   if (!d.n_all) { box.innerHTML = '<div class="note">Belum ada pelanggan prabayar yang dinilai. Pastikan DIL dan OLAP prabayar sudah diunggah, lalu klik "Hitung ulang" di tab Pola temuan.</div>'; return; }
   const dari = st.dari ? `<div class="kaktif" style="margin-bottom:12px"><span>Dibuka dari Statistik tanda: <b>${esc(st.dari)}</b> — ceklis yang sesuai sudah diterapkan, hanya yang lolos ditampilkan.</span><button type="button" class="pklink" id="cdari">Tutup</button></div>` : '';
-  box.innerHTML = dari + `<div class="cgrid">${panel(ctx, d, b)}<div style="display:flex;flex-direction:column;gap:14px;min-width:0">${ringkas(d, b)}${saring(ctx)}${daftar(d)}</div></div>`;
+  if (pl && st.pola && !pl.some((t) => t.id === st.pola)) { st.pola = null; simpan('pola', null); return calonTab(ctx, box, bukaProfil); }
+  box.innerHTML = dari + `<div class="cgrid">${panel(ctx, d, b)}<div style="display:flex;flex-direction:column;gap:14px;min-width:0">${ringkas(d, b)}${polaTimCard('pra', pl, st.pola)}${saring(ctx)}${daftar(d)}</div></div>`;
   ikat(ctx, box, d, bukaProfil);
+  ikatPolaTim(box, pl, {
+    pilih: (id) => { st.pola = id; if (id) st.hanya = true; st.hal = 0; st.dari = ''; simpan('pola', st.pola); simpan('hanya', st.hanya); calonTab(ctx, box, bukaProfil); },
+    buka: (t) => { setContoh('pra', { id_p2tl: t.id_p2tl }, t); calonTab(ctx, box, bukaProfil).then(() => window.scrollTo(0, 0)); },
+    hapus: async (id) => { await ctx.rpc('f_pola_to_hapus', { p_id: id }, { cache: false }); if (st.pola === id) { st.pola = null; simpan('pola', null); } calonTab(ctx, box, bukaProfil); },
+  });
 }
 
 function jendela(d) {
@@ -193,7 +206,7 @@ function ikat(ctx, box, d, bukaProfil) {
     c.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); box.querySelector('#cterap').click(); } };
   });
   box.querySelector('#cterap').onclick = () => { const d = draf(); st.cek = d.cek; st.hanya = d.hanya && cekAktif(); st.dari = ''; ulang(); };
-  box.querySelector('#ckosong').onclick = () => { st.cek = Object.fromEntries(Object.entries(st.cek).map(([k, c]) => [k, { ...c, on: false }])); st.hanya = false; ulang(); };
+  box.querySelector('#ckosong').onclick = () => { st.cek = Object.fromEntries(Object.entries(st.cek).map(([k, c]) => [k, { ...c, on: false }])); st.hanya = false; st.pola = null; simpan('pola', null); ulang(); };
   const f = box.querySelector('#csf');
   f.onsubmit = (e) => { e.preventDefault(); st.kec = f.querySelector('#ckec').value; st.gardu = f.querySelector('#cgar').value.trim(); st.kat = f.querySelector('#ckat').value; st.q = f.querySelector('#cq').value.trim(); ulang(); };
   f.querySelector('#ckec').onchange = () => f.requestSubmit(); f.querySelector('#ckat').onchange = () => f.requestSubmit();

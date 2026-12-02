@@ -4,6 +4,7 @@ import { esc, num, rp, kpi, card, grid, table, empty, legend, tglPendek, blthLab
 import { polaTab, setTelusur } from './pola.js';
 import { statistikTab } from './statistik.js';
 import { calonTab, setCalonCek, muatCalon } from './calon.js';
+import { setContoh } from './contoh.js';
 import { P, ambilPola } from './bersama.js';
 
 let tab = 'profil';
@@ -43,6 +44,7 @@ function bangun(ctx) {
     profil: (id) => { lastId = id; pindah(ctx, 'profil', true); },
     kasus: (f) => { setTelusur(f); PN.versi.pola = -1; pindah(ctx, 'pola', true); },
     calon: (cek, label) => { setCalonCek(cek, label); PN.versi.calon = -1; pindah(ctx, 'calon', true); },
+    contoh: (ref) => { setContoh('pra', ref); PN.versi.calon = -1; pindah(ctx, 'calon', true); },
   };
 }
 
@@ -118,6 +120,7 @@ async function tampil(ctx, id, res) {
 function gambar(res, d) {
   res.innerHTML = render(d);
   res.querySelectorAll('[data-rb]').forEach((b) => { b.onclick = () => { rentangBln = +b.dataset.rb; gambar(res, d); }; });
+  res.querySelectorAll('[data-ctgl]').forEach((b) => { b.onclick = () => PN.nav.contoh({ idpel: lastId, tgl: b.dataset.ctgl }); });
 }
 
 // Hitung ringkasan & tanda dari data mentah
@@ -199,7 +202,8 @@ function render(d) {
     { h: 'Hasil', k: 'gol', f: (v) => (v === 'Sesuai' ? '<span class="chip good">Sesuai</span>' : golChip(v)) },
     { h: 'kWh TS', k: 'kwh_ts', r: 1, f: (v) => (v ? num(v) : '–') }, { h: 'Rp TS', k: 'rupiah_ts', r: 1, f: (v) => (v ? rp(v) : '–') },
     { h: 'Tindakan', k: 'pemutusan', f: (v) => esc(v || '–') }, { h: 'Petugas', k: 'petugas', f: (v, r) => `${esc(v || '–')}${r.regu ? ` <small style="color:var(--muted)">regu ${r.regu}</small>` : ''}` },
-    { h: 'Catatan', k: 'catatan', wrap: 1, f: (v) => esc(v || '') }], pRows, { maxh: 320 }) : empty('Pelanggan ini belum pernah diperiksa.'));
+    { h: 'Catatan', k: 'catatan', wrap: 1, f: (v) => esc(v || '') },
+    { h: '', k: 'gol', f: (v, r) => (v && v !== 'Sesuai' && r.tgl ? `<button class="btn sm" type="button" data-ctgl="${esc(r.tgl)}" title="Cari pelanggan lain yang cirinya sama dengan kasus ini">Jadikan contoh</button>` : '') }], pRows, { maxh: 320 }) : empty('Pelanggan ini belum pernah diperiksa.'));
   return head + notPra + kp + card('Token, Clear Tamper, dan pemeriksaan per bulan',
     `Batang biru = kWh token yang dibeli sebulan. Batang abu tipis = bulan data OLAP ada tetapi pelanggan tidak membeli. Kotak bergaris = OLAP bulan itu belum diunggah. Titik di bawah grafik = permintaan CT (satu titik satu kali). Garis tegak = tanggal pemeriksaan P2TL.`,
     `<div style="display:flex;justify-content:flex-end"><div class="seg">${[[12, '12 bulan'], [24, '24 bulan'], [0, 'Semua']].map(([v, t]) => `<button type="button" data-rb="${v}" class="${rentangBln === v ? 'on' : ''}">${t}</button>`).join('')}</div></div>`

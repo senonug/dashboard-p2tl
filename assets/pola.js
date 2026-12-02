@@ -126,7 +126,7 @@ function kartuKasus(k, i) {
       <span class="ktag">${labelPola(k, x)}</span>
       ${tokLine ? `<span class="ktl">${esc(tokLine)}</span>` : ''}${ct}
       ${spark(k)}
-      <span class="ktf"><span${janggal ? ' style="color:#8A5A00;font-weight:700"' : ''}>${k.rupiah_ts ? 'TS ' + rp(k.rupiah_ts) : 'TS –'}${janggal ? ' ⚠ cek data' : ''}</span><span class="pklink">Profil →</span></span></button>`;
+      <span class="ktf"><span${janggal ? ' style="color:#8A5A00;font-weight:700"' : ''}>${k.rupiah_ts ? 'TS ' + rp(k.rupiah_ts) : 'TS –'}${janggal ? ' ⚠ cek data' : ''}</span><span style="display:flex;gap:10px"><span class="pklink" data-contoh title="Cari pelanggan lain yang cirinya sama dengan kasus ini">Jadikan contoh</span><span class="pklink">Profil →</span></span></span></button>`;
 }
 const GRUP_KET = { turun: 'pembelian token turun ≥20% sebelum P2TL', nol: 'tidak membeli token ≥1 bulan sebelum P2TL', olap0: 'IDPEL tidak muncul di OLAP sama sekali', stabil: 'pelanggaran tidak terlihat dari pola pembelian token', kurang: 'OLAP bulan jendela belum diunggah' };
 const URUT = ['turun', 'nol', 'olap0', 'stabil', 'kurang'];
@@ -162,7 +162,7 @@ function telusur(d) {
     isi = `<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap"><span class="sub" style="margin:0">${saring ? 'Kasus yang lolos saringan' : 'Semua kasus'}, dikelompokkan menurut pola token${st.dari ? ` · dibuka dari ${esc(st.dari)}` : ''}</span><button class="btn sm" type="button" id="ktutup">Sembunyikan kasus ↑</button></div>`
       + (grp || empty('Tidak ada kasus temuan yang memenuhi saringan ini.'));
   }
-  return card('Telusur balik kasus temuan', 'Token dan Clear Tamper sebelum setiap temuan prabayar. Klik bagian batang atau indikator untuk menyaring kasus (bisa digabung); klik kartu untuk membuka profil.',
+  return card('Telusur balik kasus temuan', 'Token dan Clear Tamper sebelum setiap temuan prabayar. Klik bagian batang atau indikator untuk menyaring kasus (bisa digabung); klik kartu untuk membuka profil, atau "Jadikan contoh" untuk mencari pelanggan lain yang cirinya sama.',
     `<div><div style="font-size:12.5px;margin-bottom:4px"><b>${num(dasar.length)} kasus temuan${P.gol ? ' ' + esc(P.gol) : ''}</b> — pola token 3 bulan sebelum pemeriksaan:</div>${bar}</div>
      <div class="kgrp">PEMBELIAN TOKEN SEBELUM P2TL</div><div class="kinds">${indBtn('tok')}</div>
      <div class="kgrp">CLEAR TAMPER SEBELUM P2TL</div><div class="kinds">${indBtn('ct')}${jarak}</div>
@@ -180,5 +180,5 @@ function ikatTelusur(ctx, box, d, nav) {
   const kt = el.querySelector('#ktutup'); if (kt) kt.onclick = () => { st.kBuka = false; st.kDist = ''; st.kInd = []; st.kExtra = []; st.dari = ''; st.kPenuh = {}; ulang(); };
   el.querySelectorAll('[data-penuh]').forEach((b) => { b.onclick = () => { st.kPenuh[b.dataset.penuh] = true; ulang(); }; });
   const ks = d.kasus.filter(lolos);
-  el.querySelectorAll('[data-k]').forEach((tr) => { tr.onclick = () => { const k = ks.find((x) => x._i === +tr.dataset.k); if (k) nav.profil(k.idpel); }; });
+  el.querySelectorAll('[data-k]').forEach((tr) => { tr.onclick = (e) => { const k = ks.find((x) => x._i === +tr.dataset.k); if (!k) return; if (e.target.closest('[data-contoh]') && nav.contoh) nav.contoh({ id_p2tl: k.id_p2tl }); else nav.profil(k.idpel); }; });
 }
