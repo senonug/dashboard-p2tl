@@ -3,6 +3,7 @@ import { esc, icon, IC, rentang, initTip, tglPendek } from './ui.js';
 import { PAGES } from './pages.js';
 import { dataPage } from './data.js';
 import { prabayar } from './prabayar.js';
+import { pascabayar } from './pascabayar.js';
 
 const sb = window.supabase.createClient(CONFIG.url, CONFIG.key, { auth: { persistSession: true, autoRefreshToken: true } });
 const root = document.getElementById('root');
@@ -14,6 +15,7 @@ const NAV = [
   ['cakupan', 'Peta Kerja', IC.map, 'Satu peta untuk menyusun sasaran lapangan: area yang belum disisir, titik temuan, calon TO berisiko, dan pelanggan di sekitar satu lokasi.'],
   ['risiko', 'Profil Risiko & Calon TO', IC.risk, 'Gabungan pemakaian (DPM, OLAP prabayar), DIL, dan hasil pemeriksaan untuk menyusun Target Operasi.'],
   ['prabayar', 'Prabayar: Pola & Profil', IC.meter, 'Khusus pelanggan prabayar: pola temuan dari Clear Tamper dan pembelian token, calon TO prabayar, serta profil per pelanggan.'],
+  ['pascabayar', 'Pascabayar: Pola & Profil', IC.bill, 'Khusus pelanggan pascabayar: pola temuan dari pemakaian kWh, jam nyala, dan kode baca DPM, calon TO pascabayar, serta profil per pelanggan.'],
   ['data', 'Kelola & Unggah Data', IC.upload, 'Unggah pembaruan data dari mana saja. File divalidasi di browser lalu disimpan ke database bersama.'],
   ['kinerja', 'Kinerja Regu & Petugas', IC.team, 'Produktivitas (volume) dan efektivitas (hit rate, nilai TS) tiap regu dan petugas.', 'lain'],
   ['pembayaran', 'Realisasi Pembayaran TS', IC.pay, 'Seberapa banyak nilai temuan yang benar-benar tertagih: tunai, angsuran, dan sisa piutang.', 'lain'],
@@ -174,8 +176,8 @@ async function route() {
   const main = document.getElementById('main');
   const seq = ++routeSeq;
   const noData = !S.meta.n_periksa && nav[0] !== 'data';
-  const tanpaFilter = nav[0] === 'data' || nav[0] === 'prabayar';
-  main.innerHTML = `<header><div class="ph-eyebrow">Pemeriksaan P2TL · ${nav[0] === 'data' ? 'pengelolaan data' : nav[0] === 'prabayar' ? 'pelanggan prabayar' : rentang(S.f.from, S.f.to)}</div><h1>${nav[1]}</h1><p class="ph-sub">${nav[3]}</p></header>
+  const tanpaFilter = nav[0] === 'data' || nav[0] === 'prabayar' || nav[0] === 'pascabayar';
+  main.innerHTML = `<header><div class="ph-eyebrow">Pemeriksaan P2TL · ${nav[0] === 'data' ? 'pengelolaan data' : nav[0] === 'prabayar' ? 'pelanggan prabayar' : nav[0] === 'pascabayar' ? 'pelanggan pascabayar' : rentang(S.f.from, S.f.to)}</div><h1>${nav[1]}</h1><p class="ph-sub">${nav[3]}</p></header>
     ${tanpaFilter || noData ? '' : filterBar(nav[0])}<div id="page" style="display:flex;flex-direction:column;gap:18px"><div class="loading"><span class="spin"></span>Memuat data…</div></div>`;
   if (!tanpaFilter && !noData) bindFilters();
   const page = document.getElementById('page');
@@ -184,6 +186,7 @@ async function route() {
     if (noData) { page.innerHTML = `<div class="note warn">Belum ada data pemeriksaan di database. Buka <a href="#/data">Kelola &amp; Unggah Data</a> untuk mengunggah file pertama.</div>`; return; }
     if (nav[0] === 'data') await dataPage(ctx);
     else if (nav[0] === 'prabayar') await prabayar(ctx);
+    else if (nav[0] === 'pascabayar') await pascabayar(ctx);
     else await PAGES[nav[0]](ctx);
   } catch (e) {
     if (seq !== routeSeq) return;

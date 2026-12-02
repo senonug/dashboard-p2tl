@@ -198,7 +198,7 @@ export async function applyRecords(parsed, cfg, onProgress = () => {}, signal) {
   const lr = await fetch(`${url}/rest/v1/upload_log`, { method: "POST", headers: { ...H, Prefer: "return=minimal" }, body: JSON.stringify(log) });
   if (!lr.ok) throw new Error('Gagal mencatat riwayat unggah: ' + (await lr.text()));
   // skor risiko dihitung sekali oleh halaman setelah antrean unggah selesai
-  return { sent: n, bytes, needSkor: ['dil', 'paska', 'pra'].includes(parsed.ds), hasil };
+  return { sent: n, bytes, needSkor: ['dil', 'paska', 'pra'].includes(parsed.ds), needPaska: ['pemeriksaan', 'paska', 'dil'].includes(parsed.ds), hasil };
 }
 
 export { DATASETS, REQUIRED };

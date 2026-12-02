@@ -553,3 +553,6 @@ table.tbl { width: 100%; border-collapse: collapse; font-size: 13px; }
 @media (max-width: 760px) { .strow .stlf { grid-row: 1; grid-column: 2; } }
 #ptab > .ppane { display: flex; flex-direction: column; gap: 18px; }
 #ptab > .ppane[hidden] { display: none; }
+
+/* v1.10a — Pascabayar: Pola & Profil */
+.chip.baru { background: #EEEDFE; color: #3C3489; }
