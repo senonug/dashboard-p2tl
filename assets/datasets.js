@@ -5,6 +5,8 @@ export const DATASETS = {
   pemeriksaan: { label: 'Data Pemeriksaan P2TL', table: 'pemeriksaan', key: 'id_p2tl', batch: 800, mode: 'upsert' },
   // v1.8a: DPM & OLAP dikirim ke tabel penampung, lalu digabung ke tabel per tahun oleh f_simpan_bulan
   paska: { label: 'DPM Baca Paskabayar', table: 'stg_paska', key: null, batch: 5000, mode: 'bulanan', cols: ['job', 'idpel', 'blth', 'tarif', 'daya', 'kwh', 'jn', 'kd'] },
+  // v1.11a: OLAP pascabayar (THBLREK) = pelengkap DPM; isian DPM tidak ditimpa (lihat f_simpan_bulan)
+  paska_olap: { label: 'OLAP Pascabayar', table: 'stg_paska', key: null, batch: 5000, mode: 'bulanan', cols: ['job', 'idpel', 'blth', 'tarif', 'daya', 'kwh', 'jn', 'kd'] },
   pra: { label: 'OLAP Prabayar', table: 'stg_pra', key: null, batch: 5000, mode: 'bulanan', cols: ['job', 'idpel', 'blth', 'daya', 'kwh'] },
   dil: { label: 'Data Induk Langganan (DIL)', table: 'dil', key: 'idpel', batch: 2500, mode: 'upsert' },
   ts: { label: 'Laporan TS Terbayar', table: 'ts_bayar', key: null, batch: 1000, mode: 'replace-month' },
@@ -18,16 +20,19 @@ export function detect(header) {
   const h = new Set(header.map(norm));
   if (h.has('ID_P2TL') && h.has('UPDATE_STATUS')) return 'pemeriksaan';
   if (h.has('PEMKWH') && h.has('JAMNYALA') && h.has('BLTH')) return 'paska';
+  if (h.has('PEMKWH') && h.has('JAMNYALA') && h.has('THBLREK')) return 'paska_olap';
   if (h.has('PEMKWH') && (h.has('TGLBAYAR') || h.has('KDSWITCHING') || h.has('RPPTL'))) return 'pra';
   if (h.has('IDPEL') && (h.has('KET KDPEMBMETER') || h.has('STATUS DIL') || h.has('KET_KDPEMBMETER') || h.has('STATUS_DIL'))) return 'dil';
   if (h.has('NO AGENDA') && h.has('TOTAL P2TL')) return 'ts';
-  if (h.has('IDPEL') && h.has('JML_CT')) return 'ct';
+  // rekap CT format baru memakai judul camelCase (jmlCt, userPetugasCt, ...)
+  if (h.has('IDPEL') && (h.has('JML_CT') || h.has('JMLCT'))) return 'ct';
   return null;
 }
 
 export const REQUIRED = {
   pemeriksaan: ['ID_P2TL', 'IDPEL', 'UPDATE_STATUS', 'WAKTU_PERIKSA', 'RUPIAH_TS', 'KWH_TS', 'REGU', 'NAMA_PETUGAS'],
   paska: ['IDPEL', 'BLTH', 'PEMKWH', 'JAMNYALA'],
+  paska_olap: ['IDPEL', 'THBLREK', 'PEMKWH', 'JAMNYALA'],
   pra: ['IDPEL', 'BULAN', 'PEMKWH'],
   dil: ['IDPEL', 'TARIF', 'DAYA', 'STATUS DIL', 'NAMA GARDU', 'KOORDINAT X', 'KOORDINAT Y'],
   ts: ['NO AGENDA', 'IDPEL', 'GOLONGAN', 'TOTAL P2TL', 'TGL REGISTER'],
@@ -125,7 +130,10 @@ export function makeMapper(ds, header) {
   const idx = {};
   header.forEach((h, i) => { const k = norm(h); if (k && idx[k] === undefined) idx[k] = i; });
   // nama kolom boleh memakai spasi atau garis bawah (DIL baru: STATUS_DIL, KOORDINAT_X, ...)
-  const pos = (name) => (idx[name] !== undefined ? idx[name] : idx[name.replace(/ /g, '_')]);
+  // ... atau tanpa pemisah sama sekali (rekap CT format baru: jmlCt = JML_CT, userPetugasCt = USER_PETUGAS_CT)
+  const rapat = {};
+  header.forEach((h, i) => { const k = norm(h).replace(/[ _]/g, ''); if (k && rapat[k] === undefined) rapat[k] = i; });
+  const pos = (name) => (idx[name] !== undefined ? idx[name] : idx[name.replace(/ /g, '_')] !== undefined ? idx[name.replace(/ /g, '_')] : rapat[name.replace(/[ _]/g, '')]);
   const has = (name) => pos(name) !== undefined;
   const g = (row, name) => { const i = pos(name); return i === undefined ? undefined : row[i]; };
   const missing = (REQUIRED[ds] || []).filter((c) => !has(c));
@@ -164,6 +172,14 @@ export function makeMapper(ds, header) {
       if (!idpel || !blth) return null;
       return { idpel, blth, tarif: toText(g(row, 'TARIF')), daya: toInt(g(row, 'DAYA')), kwh: toNum(g(row, 'PEMKWH')),
         jn: toNum(g(row, 'JAMNYALA')), kd: toText(g(row, 'KDBACA2')) || toText(g(row, 'KDBACA')) };
+    } };
+  }
+  if (ds === 'paska_olap') {
+    // THBLREK = bulan pemakaian (sama dengan BLTH DPM); tidak ada kode baca
+    return { missing, sensitive, warn, map(row) {
+      const idpel = toIdpel(g(row, 'IDPEL')); const blth = toBlth(g(row, 'THBLREK'));
+      if (!idpel || !blth) return null;
+      return { idpel, blth, tarif: toText(g(row, 'TARIF')), daya: toInt(g(row, 'DAYA')), kwh: toNum(g(row, 'PEMKWH')), jn: toNum(g(row, 'JAMNYALA')), kd: null };
     } };
   }
   if (ds === 'pra') {

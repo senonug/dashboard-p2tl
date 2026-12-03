@@ -18,6 +18,20 @@ export const ym = (iso) => iso.slice(0, 7);
 export const endOf = (m) => { const [y, mo] = m.split('-').map(Number); return new Date(Date.UTC(y, mo, 0)).toISOString().slice(0, 10); };
 export const rentangBln = (a, z) => { const f = (m) => blthLabel(Number(m.replace('-', ''))); return a === z ? f(a) : `${f(a)} – ${f(z)}`; };
 
+// v1.11a: hitung ulang pola, bobot & calon, dan kondisi prabayar bertahap (tiap panggilan dibatasi 30 detik oleh Supabase).
+// Hasilnya sama dengan f_hitung_pola_pra lama; dipanggil setelah unggah/hapus data dan dari tombol "Hitung ulang".
+export async function hitungPra(ctx, tulis = () => {}) {
+  const N = 8;
+  for (let b = 0; b < N; b++) {
+    tulis(`Menghitung pola temuan prabayar… (1/3, bagian ${b + 1}/${N})`);
+    await ctx.rpc('f_hitung_pra_tahap', { p_tahap: 1, p_bag: b, p_n: N }, { cache: false });
+  }
+  tulis('Menghitung bobot & calon TO prabayar… (2/3)');
+  await ctx.rpc('f_hitung_pra_tahap', { p_tahap: 2 }, { cache: false });
+  tulis('Menghitung kondisi saat ini prabayar… (3/3)');
+  await ctx.rpc('f_hitung_pra_tahap', { p_tahap: 3 }, { cache: false });
+}
+
 export async function ambilPola(ctx) {
   const from = P.from ? P.from + '-01' : '2000-01-01', to = P.to ? endOf(P.to) : '2100-12-31';
   const d = await ctx.rpc('f_pola_pra', { p_from: from, p_to: to, p_gol: P.gol || null });
@@ -54,7 +68,7 @@ export function ikatPeriode(ctx, box, ulang) {
   f.querySelector('[data-p="gol"]').onchange = () => f.requestSubmit();
   const h = f.querySelector('[data-hitung]');
   if (h) h.onclick = async () => {
-    h.disabled = true; h.textContent = 'Menghitung… (±30 detik)';
-    try { await ctx.rpc('f_hitung_pola_pra', {}, { cache: false }); await ctx.refresh(); P.gen++; ulang(); } catch (e) { h.textContent = 'Gagal: ' + e.message; h.disabled = false; }
+    h.disabled = true;
+    try { await hitungPra(ctx, (t) => { h.textContent = t; }); await ctx.refresh(); P.gen++; ulang(); } catch (e) { h.textContent = 'Gagal: ' + e.message; h.disabled = false; }
   };
 }

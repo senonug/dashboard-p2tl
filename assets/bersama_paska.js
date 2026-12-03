@@ -74,8 +74,12 @@ export function pesanGagal(e) {
 
 // Hitung ulang tiga tahap: tiap permintaan dibatasi 30 detik oleh Supabase
 export async function hitungUlang(ctx, tulis = () => {}) {
-  tulis('Menghitung pola temuan… (1/3)');
-  await ctx.rpc('f_hitung_pola_paska', { p_tahap: 1 }, { cache: false });
+  // v1.11a: pola dibagi 4 panggilan (data 2025 membuat satu panggilan bisa melewati 30 detik)
+  const N = 4;
+  for (let b = 0; b < N; b++) {
+    tulis(`Menghitung pola temuan… (1/3, bagian ${b + 1}/${N})`);
+    await ctx.rpc('f_hitung_paska_bagian', { p_bag: b, p_n: N }, { cache: false });
+  }
   tulis('Menghitung bobot & calon TO… (2/3)');
   await ctx.rpc('f_hitung_pola_paska', { p_tahap: 2 }, { cache: false });
   tulis('Menghitung kondisi saat ini… (3/3)');

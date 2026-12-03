@@ -1,7 +1,7 @@
 // Tab "Calon TO prabayar" halaman Prabayar (v1.9c).
 // Data dari f_calon_pra (tabel calon_pra) dan f_calon_pra_bobot (bobot + uji mundur).
 import { esc, num, pct, kpi, card, grid, empty, tglPendek, blthLabel, title, exportXlsx } from './ui.js';
-import { P } from './bersama.js';
+import { P, hitungPra } from './bersama.js';
 import { contohAktif, contohTab, setContoh, ambilPolaTim, polaTimCard, ikatPolaTim } from './contoh.js';
 
 const CEK = [
@@ -244,5 +244,5 @@ function ikat(ctx, box, d, bukaProfil) {
     dl.disabled = false;
   };
   const hit = box.querySelector('#chit');
-  if (hit) hit.onclick = async () => { hit.disabled = true; hit.textContent = 'Menghitung… (±30 detik)'; try { await ctx.rpc('f_hitung_pola_pra', {}, { cache: false }); await ctx.refresh(); P.gen++; calonTab(ctx, box, bukaProfil); } catch (e) { hit.textContent = 'Gagal: ' + e.message; } };
+  if (hit) hit.onclick = async () => { hit.disabled = true; try { await hitungPra(ctx, (t) => { hit.textContent = t; }); await ctx.refresh(); P.gen++; calonTab(ctx, box, bukaProfil); } catch (e) { hit.textContent = 'Gagal: ' + e.message; } };
 }

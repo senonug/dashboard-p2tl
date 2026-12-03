@@ -5,7 +5,7 @@ import { DATASETS, detect, makeMapper, newStats, track, REQUIRED } from './datas
 
 let rowSeq = 0;
 function keyOf(ds, r) {
-  if (ds === 'paska' || ds === 'pra' || ds === 'ct') return r.idpel + '|' + r.blth;
+  if (ds === 'paska' || ds === 'paska_olap' || ds === 'pra' || ds === 'ct') return r.idpel + '|' + r.blth;
   if (ds === 'ts') return 'r' + (rowSeq++); // setiap baris pembayaran disimpan
   return r[DATASETS[ds].key];
 }
@@ -90,7 +90,7 @@ export async function parseFile(src, onProgress = () => {}) {
 export function describePeriod(ds, st) {
   const bl = Object.keys(st.blth).map(Number).sort();
   if (ds === 'ts') return st.minDate ? `${st.minDate} s/d ${st.maxDate}` : '-';
-  if (ds === 'paska' || ds === 'pra' || ds === 'ct') return bl.length ? bl.join(', ') : '-';
+  if (ds === 'paska' || ds === 'paska_olap' || ds === 'pra' || ds === 'ct') return bl.length ? bl.join(', ') : '-';
   if (ds === 'dil') return 'Snapshot';
   return st.minDate ? (st.minDate === st.maxDate ? st.minDate : `${st.minDate} s/d ${st.maxDate}`) : '-';
 }
@@ -201,7 +201,7 @@ export async function applyRecords(parsed, cfg, onProgress = () => {}, signal) {
   const lr = await fetch(`${url}/rest/v1/upload_log`, { method: "POST", headers: { ...H, Prefer: "return=minimal" }, body: JSON.stringify(log) });
   if (!lr.ok) throw new Error('Gagal mencatat riwayat unggah: ' + (await lr.text()));
   // skor risiko dihitung sekali oleh halaman setelah antrean unggah selesai
-  return { sent: n, bytes, needSkor: ['dil', 'paska', 'pra'].includes(parsed.ds), needPaska: ['pemeriksaan', 'paska', 'dil'].includes(parsed.ds), hasil };
+  return { sent: n, bytes, needSkor: ['dil', 'paska', 'pra'].includes(parsed.ds), needPaska: ['pemeriksaan', 'paska', 'paska_olap', 'dil'].includes(parsed.ds), needPra: ['pemeriksaan', 'pra', 'ct', 'dil'].includes(parsed.ds), hasil };
 }
 
 export { DATASETS, REQUIRED };

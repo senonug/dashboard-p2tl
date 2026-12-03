@@ -24,6 +24,11 @@ const KD_SEV = (raw) => {
   if (!KD_AB.has(k)) return 0;
   return kodeGrup(k) === 'meter' ? 2 : 1;
 };
+// v1.11a: asal data bulanan (DPM / OLAP pascabayar)
+function sumberChip(d) {
+  const o = d.pakai.filter((x) => x.olap).length, m = d.pakai.length - o;
+  return o ? `<span class="chip" title="Bulan dari OLAP pascabayar tidak punya kode baca">Sumber: DPM ${num(m)} bln · OLAP ${num(o)} bln</span>` : '';
+}
 const singkat = (raw) => { const k = kodeKunci(raw); return k === 'lain' ? '?' : k === 'normal' ? 'Z' : k || ''; };
 
 // Panel tiap tab disimpan: pindah ke tab yang sudah pernah dibuka tidak menggambar ulang.
@@ -171,19 +176,20 @@ function render(d) {
         <p class="sub">${esc(dl.alamat || 'Alamat tidak tersedia')}</p>
         <p class="sub">${esc(dl.tarif || '–')} ${num(dl.daya)} VA · Gardu ${esc(dl.gardu || '–')} · ${esc(title(dl.kelurahan || '–'))}, ${esc(title(dl.kecamatan || '–'))} · Meter ${esc(dl.merk || '–')}${dl.tahun_tera ? ` (${dl.tahun_tera})` : ''}${lok}</p></div>
       <div style="display:flex;gap:6px;flex-wrap:wrap">${dl.layanan ? `<span class="chip">${esc(title(dl.layanan))}</span>` : '<span class="chip warn">Tidak ada di DIL</span>'}
-        ${dl.status ? `<span class="chip">${esc(dl.status)}</span>` : ''}${skor}</div></div>
+        ${dl.status ? `<span class="chip">${esc(dl.status)}</span>` : ''}${sumberChip(d)}${skor}</div></div>
     ${s.tanda.length ? `<div><div class="lbl" style="font-size:11px;font-weight:700;color:var(--muted);margin-bottom:6px">TANDA YANG MUNCUL (3 BULAN DPM TERAKHIR)</div><div style="display:flex;gap:6px;flex-wrap:wrap">${s.tanda.map(([k, t]) => `<span class="chip ${k === 'h' ? 'crit' : k === 'b' ? 'baru' : 'warn'}">${esc(t)}</span>`).join('')}</div></div>` : (s.akhirDpm ? '<div class="sub">Tidak ada tanda menonjol dalam 3 bulan DPM terakhir.</div>' : '')}
   </section>`;
   const notPaska = dl.layanan === 'PRABAYAR' || d.ada_pra ? `<div class="note warn">Pelanggan ini ${dl.layanan === 'PRABAYAR' ? 'menurut DIL adalah <b>prabayar</b>' : 'juga tercatat di OLAP prabayar'}. Lihat juga <a href="#/prabayar?id=${encodeURIComponent(d.idpel)}">profil prabayar</a>.</div>` : '';
   const ap = s.akhirPeriksa;
   const kp = grid([
-    kpi('Rata-rata kWh 3 bulan', s.rata3 != null ? `${num(s.rata3)} kWh` : '–', s.akhirDpm ? `DPM s.d. ${blthLabel(s.akhirDpm)}` : 'DPM belum ada'),
+    kpi('Rata-rata kWh 3 bulan', s.rata3 != null ? `${num(s.rata3)} kWh` : '–', s.akhirDpm ? `${d.pakai.some((x) => x.olap) ? 'DPM/OLAP' : 'DPM'} s.d. ${blthLabel(s.akhirDpm)}` : 'DPM belum ada'),
     kpi('Jam nyala 3 bulan', s.jn3 != null ? `${num(s.jn3)} jam` : '–', s.daya ? `kWh ÷ daya ${num(s.daya / 1000, 1)} kVA · 720 jam = daya penuh` : ''),
     kpi('Bulan kWh nol (DPM)', s.akhirDpm ? num(s.nolBln.length) : '–', s.nolBln && s.nolBln.length ? s.nolBln.slice(-4).map((b) => BLN[(b % 100) - 1]).join(', ') : 'Dari bulan DPM yang sudah diunggah'),
     kpi('Pemeriksaan terakhir', ap ? tglPendek(ap.tgl) : 'Belum pernah', ap ? (ap.gol === 'Sesuai' ? 'Hasil: Sesuai' : `Hasil: temuan ${esc(ap.gol)}`) : `${num(d.periksa.length)} pemeriksaan tercatat`),
   ].join(''), 190);
   const kdRows = d.pakai.filter((x) => { const k = kodeKunci(x.kd); return k && k !== 'normal'; }).slice().reverse();
-  const kdTbl = card('Kode baca tidak normal', 'Bulan dengan kode baca selain NORMAL / Z dari DPM paskabayar.',
+  const nOlap = d.pakai.filter((x) => x.olap).length;
+  const kdTbl = card('Kode baca tidak normal', `Bulan dengan kode baca selain NORMAL / Z dari DPM paskabayar.${nOlap ? ` ${num(nOlap)} bulan dari OLAP pascabayar tidak punya kode baca.` : ''}`,
     kdRows.length ? table([{ h: 'Bulan', k: 'blth', f: (v) => blthLabel(v) }, { h: 'Kode baca', k: 'kd', f: (v) => { const kk = kodeKunci(v); if (!kk) return esc(v || ''); const sv = KD_SEV(v); return `<span class="chip${sv === 2 ? ' crit' : sv === 1 ? ' warn' : ''}">${esc(kodeTeks(kk))}</span>${String(v).trim().length > 1 && kk !== 'normal' ? ` <span class="sub" style="margin:0">(${esc(v)})</span>` : ''}`; } },
       { h: 'kWh', k: 'kwh', r: 1, f: num }, { h: 'Jam nyala', k: 'jn', r: 1, f: num }], kdRows, { maxh: 280 }) : empty('Semua bulan DPM tercatat NORMAL.'));
   const pRows = d.periksa.slice().reverse();
@@ -195,9 +201,9 @@ function render(d) {
     { h: 'Catatan', k: 'catatan', wrap: 1, f: (v) => esc(v || '') },
     { h: '', k: 'gol', f: (v, r) => (v && v !== 'Sesuai' && r.tgl ? `<button class="btn sm" type="button" data-ctgl="${esc(r.tgl)}" title="Cari pelanggan lain yang cirinya sama dengan kasus ini">Jadikan contoh</button>` : '') }], pRows, { maxh: 320 }) : empty('Pelanggan ini belum pernah diperiksa.'));
   return head + notPaska + kp + card('kWh, jam nyala, kode baca, dan pemeriksaan per bulan',
-    'Batang biru = kWh DPM sebulan. Batang abu tipis = DPM mencatat 0 kWh. Batang kuning = lonjakan baca (jauh di atas bulan lain). Kotak bergaris = DPM bulan itu belum diunggah atau pelanggan tidak ada di file. Garis ungu = jam nyala (skala kanan). Kotak di bawah grafik = kode baca tidak normal (kuning = gangguan meter: K, A, B, C, H, J; ungu = gangguan baca: N, F, D, M, E, dll.). Titik abu = normal, ganti kWh meter, atau kode lain. Garis tegak = tanggal pemeriksaan P2TL.',
+    'Batang biru = kWh DPM sebulan; biru bergaris = kWh dari OLAP pascabayar (pelanggan/bulan yang tidak ada di DPM, tanpa kode baca). Batang abu tipis = DPM mencatat 0 kWh. Batang kuning = lonjakan baca (jauh di atas bulan lain). Kotak bergaris = DPM bulan itu belum diunggah atau pelanggan tidak ada di file. Garis ungu = jam nyala (skala kanan). Kotak di bawah grafik = kode baca tidak normal (kuning = gangguan meter: K, A, B, C, H, J; ungu = gangguan baca: N, F, D, M, E, dll.). Titik abu = normal, ganti kWh meter, atau kode lain. Garis tegak = tanggal pemeriksaan P2TL.',
     `<div style="display:flex;justify-content:flex-end"><div class="seg">${[[12, '12 bulan'], [24, '24 bulan'], [0, 'Semua']].map(([v, t]) => `<button type="button" data-rb="${v}" class="${rentangBln === v ? 'on' : ''}">${t}</button>`).join('')}</div></div>`
-    + chart(d, s) + legend([['kWh DPM', WARNA.kwh], ['kWh nol', WARNA.nol], ['Lonjakan baca', WARNA.lonjak], ['Jam nyala', WARNA.jn], ['Kode gangguan meter', WARNA.kdMeter], ['Kode gangguan baca', WARNA.kdBaca], ['Pemeriksaan: temuan', WARNA.temuan], ['Pemeriksaan: Sesuai', WARNA.sesuai]]))
+    + chart(d, s) + legend([['kWh DPM', WARNA.kwh], ...(nOlap ? [['kWh dari OLAP (tanpa kode baca)', '#85B7EB']] : []), ['kWh nol', WARNA.nol], ['Lonjakan baca', WARNA.lonjak], ['Jam nyala', WARNA.jn], ['Kode gangguan meter', WARNA.kdMeter], ['Kode gangguan baca', WARNA.kdBaca], ['Pemeriksaan: temuan', WARNA.temuan], ['Pemeriksaan: Sesuai', WARNA.sesuai]]))
     + kdTbl + pTbl;
 }
 
@@ -227,12 +233,12 @@ function chart(d, s) {
   const pts = [];
   bl.forEach((b, i) => {
     const x = xi(i), bw = cw * 0.6, bx = x + (cw - bw) / 2, u = s.U.get(b);
-    if (!u) g += `<rect x="${bx}" y="${T + ih - 30}" width="${bw}" height="30" fill="url(#hatchp)" stroke="#D5D9E0" stroke-dasharray="2 2" data-tip="${esc(`${blthLabel(b)}: ${s.B.has(b) ? 'pelanggan tidak ada di file DPM bulan ini' : 'DPM bulan ini belum diunggah'}`)}"/>`;
+    if (!u) g += `<rect x="${bx}" y="${T + ih - 30}" width="${bw}" height="30" fill="url(#hatchp)" stroke="#D5D9E0" stroke-dasharray="2 2" data-tip="${esc(`${blthLabel(b)}: ${s.B.has(b) ? 'pelanggan tidak ada di DPM / OLAP pascabayar bulan ini' : 'DPM / OLAP pascabayar bulan ini belum diunggah'}`)}"/>`;
     else {
-      const v = +u.kwh || 0, tip = esc(`${blthLabel(b)}: ${num(v)} kWh · jam nyala ${num(u.jn)} jam${u.daya ? ` · daya ${num(u.daya)} VA` : ''}${u.kd ? ` · kode baca ${u.kd}` : ''}`);
+      const v = +u.kwh || 0, tip = esc(`${blthLabel(b)}${u.olap ? ' (OLAP pascabayar)' : ''}: ${num(v)} kWh · jam nyala ${num(u.jn)} jam${u.daya ? ` · daya ${num(u.daya)} VA` : ''}${u.kd ? ` · kode baca ${u.kd}` : ''}`);
       if (lonjak(u)) g += `<rect x="${bx}" y="${T}" width="${bw}" height="${ih}" rx="3" fill="${WARNA.lonjak}" data-tip="${esc(`${blthLabel(b)}: lonjakan baca ${num(v)} kWh (jam nyala ${num(u.jn)}) — kemungkinan salah baca atau ganti meter`)}"/><text x="${x + cw / 2}" y="${T + 12}" font-size="10" text-anchor="middle" fill="#412402">!</text>`;
       else if (v === 0) g += `<rect x="${bx}" y="${T + ih - 4}" width="${bw}" height="4" fill="${WARNA.nol}" data-tip="${tip}"/>`;
-      else g += `<rect x="${bx}" y="${y(v)}" width="${bw}" height="${T + ih - y(v)}" rx="3" fill="${WARNA.kwh}" data-tip="${tip}"/>`;
+      else g += `<rect x="${bx}" y="${y(v)}" width="${bw}" height="${T + ih - y(v)}" rx="3" fill="${u.olap ? 'url(#olapp)' : WARNA.kwh}" data-tip="${tip}"/>`;
       if (!lonjak(u)) pts.push([x + cw / 2, yj(+u.jn || 0), b, u]);
       const sv = KD_SEV(u.kd);
       if (sv >= 1) g += `<rect x="${x + cw / 2 - 9}" y="${kdY - 8}" width="18" height="16" rx="3" fill="${sv === 2 ? WARNA.kdMeter : WARNA.kdBaca}" data-tip="${esc(`${blthLabel(b)}: kode baca ${kodeTeks(kodeKunci(u.kd))}`)}"/><text x="${x + cw / 2}" y="${kdY + 4}" font-size="9.5" font-weight="700" text-anchor="middle" fill="#fff">${esc(singkat(u.kd))}</text>`;
@@ -258,5 +264,6 @@ function chart(d, s) {
     g += `<text x="${x}" y="${T - 8 - naik * 11}" font-size="10.5" text-anchor="middle" fill="${col}" font-weight="700" data-tip="${tip}">${tem ? esc(p.gol) : '✓'}</text>`;
   }
   return `<div style="overflow-x:auto"><svg viewBox="0 0 ${W} ${H}" width="100%" style="min-width:${Math.min(W, 560)}px;max-height:360px" role="img" aria-label="Grafik kWh DPM per bulan dengan jam nyala, kode baca, dan tanggal pemeriksaan">
-    <defs><pattern id="hatchp" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="6" stroke="#E4E7EC" stroke-width="2"/></pattern></defs>${g}</svg></div>`;
+    <defs><pattern id="hatchp" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="6" stroke="#E4E7EC" stroke-width="2"/></pattern>
+      <pattern id="olapp" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="6" height="6" fill="#85B7EB"/><line x1="0" y1="0" x2="0" y2="6" stroke="${WARNA.kwh}" stroke-width="2.5"/></pattern></defs>${g}</svg></div>`;
 }

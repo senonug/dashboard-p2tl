@@ -1,20 +1,23 @@
 import { esc, num, pct, rp, kpi, card, grid, table, empty, icon, IC, tglPendek, blthLabel, title } from './ui.js';
 import { DATASETS } from './datasets.js';
 import { hitungUlang as hitungPaska } from './bersama_paska.js';
+import { hitungPra } from './bersama.js';
 
 const DB_LIMIT = 500 * 1024 * 1024;
 // satuan biner (1 MB = 1.048.576 byte) seperti batas paket Supabase 500 MB
 const fmtSize = (b) => (b >= 1073741824 ? num(b / 1073741824, 2) + ' GB' : b >= 1048576 ? num(b / 1048576, 1) + ' MB' : num(b / 1024) + ' KB');
 const jobs = [];
+let DPM_N = new Map(); // v1.11a: jumlah pelanggan DPM per bulan (untuk layar periksa OLAP pascabayar)
 const BLN = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
 // Antrean penerapan: file diterapkan satu per satu; skor risiko dihitung sekali setelah antrean kosong
 const antre = [];
 let antreJalan = false;
 let skorState = null; // null | 'hitung' | 'ok' | pesan galat
-let paskaState = null; // pola & calon pascabayar (v1.10a): null | 'hitung' | 'ok' | pesan galat
+let paskaState = null;
+let praState = null; // v1.11a: pola & calon prabayar dihitung halaman setelah unggah // pola & calon pascabayar (v1.10a): null | 'hitung' | 'ok' | pesan galat
 
 // Kalender bulan Jan–Des untuk DPM / OLAP (v1.8a)
-function kalender(list, label, { cekTurun = true } = {}) {
+function kalender(list, label, { cekTurun = true, tambah = null } = {}) {
   const by = new Map(list.map((x) => [x.blth, x]));
   const now = new Date();
   const years = [...new Set([...list.map((x) => Math.floor(x.blth / 100)), now.getFullYear()])].sort((a, b) => b - a);
@@ -26,15 +29,15 @@ function kalender(list, label, { cekTurun = true } = {}) {
     const ch = pv && pv.n ? (x.n - pv.n) / pv.n * 100 : null;
     const bad = x.status !== 'ok', turun = cekTurun && ch !== null && ch < -5;
     const tip = `${m} ${y}: ${num(x.n)} pelanggan${ch !== null ? ` (${ch >= 0 ? '+' : ''}${num(ch, 1)}% vs bulan sebelumnya` + (x.n_baru !== null && x.n_baru !== undefined ? `; ${num(x.n_baru)} baru, ${num(x.n_hilang)} tidak ada lagi` : '') + ')' : ''}${bad ? ' — UNGGAH TERPUTUS, unggah ulang' : ''}${x.file ? ` · ${x.file}` : ''}${x.oleh ? ` · ${x.oleh}` : ''}`;
-    return `<td class="calx ${bad ? 'calbad' : turun ? 'calwarn' : 'calok'}" title="${esc(tip)}"><b>${num(x.n)}</b>${ch !== null ? `<small>${ch >= 0 ? '+' : ''}${num(ch, 1)}%</small>` : bad ? '<small>terputus</small>' : ''}</td>`;
+    return `<td class="calx ${bad ? 'calbad' : turun ? 'calwarn' : 'calok'}" title="${esc(tambah && tambah.has(b) ? tip.replace(':', ': +') + ' (pelengkap DPM bulan ini)' : tip)}"><b>${tambah && tambah.has(b) ? '+' : ''}${num(x.n)}</b>${ch !== null ? `<small>${ch >= 0 ? '+' : ''}${num(ch, 1)}%</small>` : bad ? '<small>terputus</small>' : ''}</td>`;
   }).join('')}</tr>`).join('');
   return `<div style="font-weight:700;font-size:13px;margin:4px 0 6px">${label}</div><div class="tbox"><table class="tbl cal"><thead><tr><th></th>${BLN.map((m) => `<th>${m}</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table></div>`;
 }
 
 // v1.11: Pemakaian ruang database per jenis data dan per tahun (f_ruang). Admin bisa menghapus satu tahun penuh.
-const RG = [['pra', 'OLAP prabayar', '#2a78d6'], ['paska', 'DPM pascabayar', '#6250d6'], ['dil', 'DIL', '#1baf7a'], ['pemeriksaan', 'Pemeriksaan P2TL', '#eb6834'],
+const RG = [['pra', 'OLAP prabayar', '#2a78d6'], ['paska', 'DPM + OLAP pascabayar', '#6250d6'], ['dil', 'DIL', '#1baf7a'], ['pemeriksaan', 'Pemeriksaan P2TL', '#eb6834'],
   ['hitung', 'Hasil hitung (skor, pola, calon)', '#eda100'], ['ts', 'TS terbayar', '#e87ba4'], ['ct', 'Clear Tamper', '#008300'], ['lain', 'Sistem & lainnya', '#B7BDC7']];
-const RT = { pemeriksaan: 'Pemeriksaan P2TL', pra: 'OLAP prabayar', paska: 'DPM pascabayar', ts: 'TS terbayar', ct: 'Clear Tamper' };
+const RT = { pemeriksaan: 'Pemeriksaan P2TL', pra: 'OLAP prabayar', paska: 'DPM + OLAP pascabayar', ts: 'TS terbayar', ct: 'Clear Tamper' };
 let ruangPesan = ''; // pesan hasil hapus tahun, tetap tampil setelah halaman digambar ulang
 async function ruangCard(ctx, isAdmin) {
   const box = ctx.el.querySelector('#ruang'); if (!box) return;
@@ -78,6 +81,11 @@ async function ruangCard(ctx, isAdmin) {
         if (k === 'pra' || k === 'paska') {
           m.textContent = `${t} Menghitung ulang skor risiko…`;
           try { await ctx.rpc('f_hitung_skor', {}, { cache: false }); t += ' Skor risiko diperbarui.'; } catch (e2) { t += ` Skor risiko gagal dihitung: ${e2.message}`; }
+          m.textContent = t;
+        }
+        if (['pemeriksaan', 'pra', 'ct'].includes(k)) {
+          const awal = t;
+          try { await hitungPra(ctx, (s2) => { m.textContent = `${awal} ${s2}`; }); t = `${awal} Pola & calon prabayar diperbarui.`; } catch (e4) { t = `${awal} Pola & calon prabayar gagal dihitung: ${e4.message}`; }
           m.textContent = t;
         }
         if (k === 'pemeriksaan' || k === 'paska') {
@@ -135,13 +143,15 @@ export async function dataPage(ctx) {
   };
   const ds = [
     ['Data Pemeriksaan P2TL', 'Bulanan · rekap P2TL (157 kolom)', d.pemeriksaan.n ? `${num(d.pemeriksaan.n)} pemeriksaan` : '', range(d.pemeriksaan.min, d.pemeriksaan.max), !!d.pemeriksaan.n],
-    ['DPM Baca Paskabayar', 'Bulanan · disimpan per tahun', '', ringkasBulan(d.paska), d.paska.some((x) => x.status === 'ok')],
+    ['DPM Baca Paskabayar', 'Bulanan · sumber utama pascabayar, ada kode baca', '', ringkasBulan(d.paska), d.paska.some((x) => x.status === 'ok')],
+    ['OLAP Pascabayar', 'Bulanan (THBLREK) · pelengkap DPM: mengisi pelanggan/bulan yang tidak ada di DPM, tanpa kode baca', '', ringkasBulan(d.paska_olap || []).replace('pelanggan</span>', 'pelanggan diisi dari OLAP</span>'), (d.paska_olap || []).some((x) => x.status === 'ok')],
     ['OLAP Prabayar', 'Bulanan · diringkas per pelanggan, disimpan per tahun', '', ringkasBulan(d.pra), d.pra.some((x) => x.status === 'ok')],
     ['Data Induk Langganan (DIL)', 'Berkala · menimpa data lama per IDPEL', d.dil.n ? `${num(d.dil.n)} pelanggan · ${num(d.dil.aktif)} aktif` : '', d.dil.snapshot || (d.dil.n ? 'Tersedia' : 'Belum ada'), !!d.dil.n],
     ['Laporan TS Terbayar', 'Bulanan · per bulan tanggal register', d.ts.n ? `${num(d.ts.n)} pelunasan` : '', range(d.ts.min, d.ts.max), !!d.ts.n],
     ['Clear Tamper (DLPD CT)', 'Bulanan · file .xls/.xlsx dari AP2T, bulan yang sama diganti', '', ringkasBulan(d.ct || []), (d.ct || []).length > 0],
   ];
   const used = d.db_size || 0;
+  DPM_N = new Map(d.paska.filter((x) => x.status === 'ok').map((x) => [x.blth, x.n]));
   const cards = ds.map(([t, f, n, per, ok]) => `<section class="card" style="gap:10px"><div style="display:flex;justify-content:space-between;gap:8px;align-items:flex-start"><div><h2>${t}</h2><p class="sub">${f}</p></div>
     <span class="chip ${ok ? 'good' : 'warn'}">${icon(ok ? IC.check : IC.alert, 13)}${ok ? 'Tersedia' : 'Belum ada'}</span></div>
     <div style="font-size:12.5px;line-height:1.65"><span class="lbl">Periode</span><br>${per}${n ? `<br><span style="color:var(--muted)">${n}</span>` : ''}</div></section>`).join('');
@@ -150,7 +160,7 @@ export async function dataPage(ctx) {
     <p class="sub">Sejak v1.8a DPM dan OLAP disimpan per tahun: satu bulan DPM + OLAP menambah sekitar 10 MB (bisa sampai ±18 MB sebelum dirapikan, karena versi lama baris masih tersimpan). Bila meteran di atas ±75%, admin menjalankan <b>supabase/pemeliharaan.sql</b> di SQL Editor Supabase untuk merapikan ruang. Bila tetap penuh, hapus bulan pemakaian lama atau naikkan paket Supabase.</p>
     </div>`;
   const kal = card('Kalender data pemakaian', 'Jumlah pelanggan per bulan yang sudah diunggah. Kuning: turun lebih dari 5% dibanding bulan sebelumnya (periksa apakah file lengkap). Merah: unggah terputus, unggah ulang file bulan itu. Arahkan kursor ke kotak untuk rinciannya.',
-    kalender(d.paska, 'DPM Paskabayar') + kalender(d.pra, 'OLAP Prabayar') + kalender(d.ct || [], 'Clear Tamper (pelanggan dengan CT)', { cekTurun: false }));
+    kalender(d.paska, 'DPM Paskabayar') + ((d.paska_olap || []).length ? kalender(d.paska_olap, 'OLAP Pascabayar (pelanggan yang diisi dari OLAP; tanda + = pelengkap bulan yang sudah ada DPM-nya)', { cekTurun: false, tambah: new Set(DPM_N.keys()) }) : '') + kalender(d.pra, 'OLAP Prabayar') + kalender(d.ct || [], 'Clear Tamper (pelanggan dengan CT)', { cekTurun: false }));
   const up = canUp ? card('Unggah file baru', 'Tarik satu atau beberapa file sekaligus. Jenis data dikenali otomatis dari judul kolom. Format: .xlsx, .csv, atau .xls (khusus file kecil seperti Clear Tamper). File dibaca di browser Anda, lalu hanya kolom yang dipakai dashboard yang dikirim dalam format CSV ringkas (sekitar setengah ukuran JSON). File aslinya tidak disimpan. NIK, nomor HP, dan kolom yang tidak dipakai dashboard (mis. nomor meter, status kWh, ganti material) dibuang. Pelanggan DIL berstatus BONGKAR/HAPUS yang belum pernah diperiksa tidak disimpan.',
     `<label class="drop" id="drop" for="fi">${icon(IC.upload, 26, '#1c5cab')}<div style="margin-top:8px;font-weight:700">Tarik file ke sini atau klik untuk memilih</div><div class="sub" style="margin-top:4px">Pemeriksaan P2TL · DPM paskabayar · OLAP prabayar · DIL · Laporan TS terbayar · Clear Tamper</div></label>
      <input type="file" id="fi" multiple accept=".xlsx,.xlsm,.xls,.csv,.txt" class="hidden"><div id="jobs" style="display:flex;flex-direction:column;gap:12px"></div>`)
@@ -159,12 +169,13 @@ export async function dataPage(ctx) {
   const opt = {
     pemeriksaan: (mo.pemeriksaan || []).map((x) => [x.blth, x.n]),
     paska: d.paska.map((x) => [x.blth, x.n]),
+    paska_olap: (d.paska_olap || []).map((x) => [x.blth, x.n]),
     pra: d.pra.map((x) => [x.blth, x.n]),
     ts: (mo.ts || []).map((x) => [x.blth, x.n]),
     ct: (d.ct || []).map((x) => [x.blth, x.n]),
     dil: d.dil.n ? [['semua', d.dil.n]] : [],
   };
-  const DSL = { pemeriksaan: 'Data Pemeriksaan P2TL', paska: 'DPM Baca Paskabayar', pra: 'OLAP Prabayar', ts: 'Laporan TS Terbayar', ct: 'Clear Tamper', dil: 'Data Induk Langganan (seluruhnya)' };
+  const DSL = { pemeriksaan: 'Data Pemeriksaan P2TL', paska: 'DPM Baca Paskabayar', paska_olap: 'OLAP Pascabayar', pra: 'OLAP Prabayar', ts: 'Laporan TS Terbayar', ct: 'Clear Tamper', dil: 'Data Induk Langganan (seluruhnya)' };
   const del = isAdmin ? card('Hapus data (khusus admin)', 'Hapus satu bulan data yang salah. Untuk DPM/OLAP tidak perlu menghapus sebelum unggah ulang: bulan yang sama otomatis diganti. Mengosongkan DIL juga menghapus nama & alamat lama yang tidak bermasking. Tindakan ini tercatat di riwayat dan tidak bisa dibatalkan.',
     `<form id="delf" style="display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end">
       <div class="fld"><label for="dds">DATASET</label><select id="dds">${Object.entries(DSL).map(([k, t]) => `<option value="${k}" ${opt[k].length ? '' : 'disabled'}>${t}${opt[k].length ? '' : ' (kosong)'}</option>`).join('')}</select></div>
@@ -197,7 +208,12 @@ export async function dataPage(ctx) {
           try { await ctx.rpc('f_hitung_skor', {}, { cache: false }); m.textContent = `${num(n)} baris dihapus. Skor risiko diperbarui.`; }
           catch (er2) { m.textContent = `${num(n)} baris dihapus. Skor risiko gagal dihitung: ${er2.message}`; }
         }
-        if (dsv === 'pemeriksaan' || dsv === 'paska' || dsv === 'dil') {
+        if (['pemeriksaan', 'pra', 'ct', 'dil'].includes(dsv)) {
+          const awal = m.textContent;
+          try { await hitungPra(ctx, (t) => { m.textContent = `${awal} ${t}`; }); m.textContent = `${awal} Pola & calon prabayar diperbarui.`; }
+          catch (er4) { m.textContent = `${awal} Pola & calon prabayar gagal dihitung: ${er4.message}`; }
+        }
+        if (dsv === 'pemeriksaan' || dsv === 'paska' || dsv === 'paska_olap' || dsv === 'dil') {
           const awal = m.textContent;
           try { await hitungPaska(ctx, (t) => { m.textContent = `${awal} ${t}`; }); m.textContent = `${awal} Pola & calon pascabayar diperbarui.`; }
           catch (er3) { m.textContent = `${awal} Pola & calon pascabayar gagal dihitung: ${er3.message}`; }
@@ -257,7 +273,7 @@ function mulaiWorker(ctx, job) {
     const m = e.data;
     if (m.type === 'progress') { job.phase = m.phase; job.done = m.done; job.total = m.total; updateJob(job); return; }
     if (m.type === 'parsed') { job.state = 'review'; job.info = m; }
-    if (m.type === 'applied') { job.state = 'done'; job.sent = m.sent; job.bytes = m.bytes; job.needSkor = m.needSkor; job.needPaska = m.needPaska; job.hasil = m.hasil || []; job.w.terminate(); if (job.selesai) job.selesai(); }
+    if (m.type === 'applied') { job.state = 'done'; job.sent = m.sent; job.bytes = m.bytes; job.needSkor = m.needSkor; job.needPaska = m.needPaska; job.needPra = m.needPra; job.hasil = m.hasil || []; job.w.terminate(); if (job.selesai) job.selesai(); }
     if (m.type === 'error') { job.state = 'error'; job.err = m.message; job.w.terminate(); if (job.selesai) job.selesai(); }
     renderJobs(ctx);
   };
@@ -272,7 +288,7 @@ const PH = { periksa: 'Memeriksa struktur file', baca: 'Membaca baris', kirim: '
 async function jalankanAntre(ctx) {
   if (antreJalan) return;
   antreJalan = true;
-  let perluSkor = false, perluPaska = false;
+  let perluSkor = false, perluPaska = false, perluPra = false;
   try {
     while (antre.length) {
       const j = antre.shift();
@@ -285,12 +301,18 @@ async function jalankanAntre(ctx) {
       });
       if (j.state === 'done' && j.needSkor) perluSkor = true;
       if (j.state === 'done' && j.needPaska) perluPaska = true;
+      if (j.state === 'done' && j.needPra) perluPra = true;
       renderJobs(ctx);
     }
     if (perluSkor) {
       skorState = 'hitung'; renderJobs(ctx);
       try { await ctx.rpc('f_hitung_skor', {}, { cache: false }); skorState = 'ok'; }
       catch (e) { skorState = e.message || String(e); }
+    }
+    if (perluPra) {
+      praState = 'hitung'; renderJobs(ctx);
+      try { await hitungPra(ctx); praState = 'ok'; }
+      catch (e) { praState = e.message || String(e); }
     }
     if (perluPaska) {
       paskaState = 'hitung'; renderJobs(ctx);
@@ -324,14 +346,17 @@ function renderJobs(ctx) {
     }
     if (j.state === 'error') return `<div class="job" data-job="${j.id}">${head}<span class="chip crit">Gagal</span></div><div class="err">${esc(j.err)}</div><div><button class="btn sm" type="button" data-dismiss>Tutup</button></div></div>`;
     if (j.state === 'done') {
-      const bl = (j.hasil || []).map((x) => `${blthLabel(x.blth)}: <b>${num(x.n)}</b> pelanggan${x.n_prev ? ` (bulan sebelumnya ${num(x.n_prev)}${x.n_baru !== null && x.n_baru !== undefined ? `; ${num(x.n_baru)} baru, ${num(x.n_hilang)} tidak ada lagi` : ''})` : ''}${x.n_prev && (x.n - x.n_prev) / x.n_prev < -0.05 ? ' <span class="chip warn">turun &gt;5%, periksa kelengkapan file</span>' : ''}`).join('<br>');
+      const bl = (j.hasil || []).map((x) => (j.info.ds === 'paska_olap' ? `${blthLabel(x.blth)}: <b>${num(x.n)}</b> pelanggan diisi dari OLAP${x.n_dpm ? ` (DPM bulan ini ${num(x.n_dpm)} pelanggan, tidak diubah)` : ''}` : `${blthLabel(x.blth)}: <b>${num(x.n)}</b> pelanggan${x.n_prev ? ` (bulan sebelumnya ${num(x.n_prev)}${x.n_baru !== null && x.n_baru !== undefined ? `; ${num(x.n_baru)} baru, ${num(x.n_hilang)} tidak ada lagi` : ''})` : ''}${x.n_prev && (x.n - x.n_prev) / x.n_prev < -0.05 ? ' <span class="chip warn">turun &gt;5%, periksa kelengkapan file</span>' : ''}`)).join('<br>');
       const sk = !j.needSkor ? '' : skorState === 'hitung' ? '<br><span class="spin" style="width:11px;height:11px;border-width:2px;margin:0 4px -1px 0;display:inline-block"></span>Menghitung ulang skor risiko…'
         : skorState === 'ok' ? '<br>Skor risiko sudah diperbarui.' : antreJalan ? '<br>Skor risiko dihitung setelah antrean selesai.'
         : skorState ? `<br><span class="err">Skor risiko belum terhitung (${esc(skorState)}). Buka halaman Profil Risiko lalu klik "Hitung ulang skor".</span>` : '';
       const pk = !j.needPaska ? '' : paskaState === 'hitung' ? '<br><span class="spin" style="width:11px;height:11px;border-width:2px;margin:0 4px -1px 0;display:inline-block"></span>Menghitung ulang pola & calon pascabayar…'
         : paskaState === 'ok' ? '<br>Pola & calon pascabayar sudah diperbarui.' : antreJalan ? '<br>Pola & calon pascabayar dihitung setelah antrean selesai.'
         : paskaState ? `<br><span class="err">Pola & calon pascabayar belum terhitung (${esc(paskaState)}). Buka halaman Pascabayar lalu klik "Hitung ulang".</span>` : '';
-      return `<div class="job" data-job="${j.id}">${head}<span class="chip good">${icon(IC.check, 13)}Tersimpan</span></div><div class="sub" style="margin:0">${num(j.sent)} baris ${esc(DATASETS[j.info.ds].label)} tersimpan${j.bytes ? ` (data terkirim ${fmtSize(j.bytes)})` : ''}.${bl ? `<br>${bl}` : ''}${sk}${pk}</div><div><button class="btn sm" type="button" data-dismiss>Tutup</button></div></div>`;
+      const pr = !j.needPra ? '' : praState === 'hitung' ? '<br><span class="spin" style="width:11px;height:11px;border-width:2px;margin:0 4px -1px 0;display:inline-block"></span>Menghitung ulang pola & calon prabayar…'
+        : praState === 'ok' ? '<br>Pola & calon prabayar sudah diperbarui.' : antreJalan ? '<br>Pola & calon prabayar dihitung setelah antrean selesai.'
+        : praState ? `<br><span class="err">Pola & calon prabayar belum terhitung (${esc(praState)}). Buka Prabayar › Pola temuan lalu klik "Hitung ulang".</span>` : '';
+      return `<div class="job" data-job="${j.id}">${head}<span class="chip good">${icon(IC.check, 13)}Tersimpan</span></div><div class="sub" style="margin:0">${num(j.sent)} baris ${esc(DATASETS[j.info.ds].label)} tersimpan${j.bytes ? ` (data terkirim ${fmtSize(j.bytes)})` : ''}.${bl ? `<br>${bl}` : ''}${sk}${pr}${pk}</div><div><button class="btn sm" type="button" data-dismiss>Tutup</button></div></div>`;
     }
     if (j.state === 'cancelled') return `<div class="job" data-job="${j.id}">${head}<span class="chip">Dibatalkan</span></div><div><button class="btn sm" type="button" data-dismiss>Tutup</button></div></div>`;
     // review
@@ -339,13 +364,17 @@ function renderJobs(ctx) {
     const statusRows = Object.entries(st.status || {}).sort((a, b) => b[1] - a[1]).slice(0, 10).map(([k, v]) => `${esc(k)} <b class="mono">${num(v)}</b>`).join(' · ');
     const rows = [
       ['Jenis data terdeteksi', `<b>${esc(def.label)}</b>${st.sheet ? ` · sheet "${esc(st.sheet)}"` : ''}`],
-      ['Periode', esc(m.ds === 'paska' || m.ds === 'pra' || m.ds === 'ct' ? m.periode.split(', ').map((b) => blthLabel(+b)).join(', ') : m.periode.replace(/\d{4}-\d{2}-\d{2}/g, (x) => tglPendek(x)))],
+      ['Periode', esc(m.ds === 'paska' || m.ds === 'paska_olap' || m.ds === 'pra' || m.ds === 'ct' ? m.periode.split(', ').map((b) => blthLabel(+b)).join(', ') : m.periode.replace(/\d{4}-\d{2}-\d{2}/g, (x) => tglPendek(x)))],
       ['Baris dibaca', num(st.rowsSeen) + (st.extra?.trx ? ` transaksi → <b>${num(m.n)}</b> pelanggan setelah diringkas` : '')],
       ['Baris yang akan disimpan', `<b>${num(m.n)}</b>`],
       ['Duplikat di dalam file', st.dup ? `${num(st.dup)} (yang terakhir dipakai)` : '0'],
       ['Baris dilewati (kunci kosong)', num(st.skipped)],
       ['Kolom sensitif', st.sensitive?.length ? `<span class="chip warn">${esc(st.sensitive.join(', '))}</span> dibuang, tidak dikirim` : 'Tidak ada'],
-      ['Cara simpan', def.mode === 'bulanan' ? `Bulan ${Object.keys(st.blth).map((b) => blthLabel(+b)).join(', ')} di database <b>diganti</b> seluruhnya oleh isi file ini. Bila pengiriman gagal di tengah jalan, data lama tidak berubah.`
+      ['Cara simpan', m.ds === 'paska_olap' ? Object.keys(st.blth).map((b) => (DPM_N.has(+b)
+          ? `${blthLabel(+b)}: DPM sudah ada untuk ${num(DPM_N.get(+b))} pelanggan — data DPM <b>tidak diubah</b>; OLAP hanya mengisi pelanggan yang tidak ada di DPM.`
+          : `${blthLabel(+b)}: belum ada DPM — semua pelanggan di file diisi dari OLAP (tanpa kode baca). DPM yang diunggah kemudian akan menggantikannya.`)).join('<br>')
+        + '<br>Isian OLAP bulan yang sama dari unggahan sebelumnya diganti oleh file ini. Kode baca tidak tersedia di OLAP.'
+        : def.mode === 'bulanan' ? `${m.ds === 'paska' ? 'Isian DPM b' : 'B'}ulan ${Object.keys(st.blth).map((b) => blthLabel(+b)).join(', ')} di database <b>diganti</b> seluruhnya oleh isi file ini.${m.ds === 'paska' ? ' Isian OLAP pascabayar untuk pelanggan yang ada di file ini digantikan DPM; pelanggan lain dari OLAP tetap.' : ''} Bila pengiriman gagal di tengah jalan, data lama tidak berubah.`
         : def.mode === 'replace-month' ? `Data bulan yang sama di database <b>diganti</b> (${Object.keys(st.blth).map((b) => blthLabel(+b)).join(', ')})` : 'Ditambahkan; baris dengan kunci sama <b>diperbarui</b>'],
       ...(m.ds === 'pemeriksaan' ? [['Koordinat terbaca', `${num(st.extra.koord || 0)} dari ${num(m.n)} pemeriksaan (${pct(((st.extra.koord || 0) / Math.max(1, m.n)) * 100, 1)})${(st.extra.koord || 0) < m.n * 0.5 ? ' <span class="chip warn">sebagian besar tanpa koordinat — titik tidak tampil di peta</span>' : ''}`]] : []),
       ...(m.ds === 'dil' ? [['Koordinat terbaca', `${num(st.extra.koord || 0)} dari ${num(m.n)} pelanggan (${pct(((st.extra.koord || 0) / Math.max(1, m.n)) * 100, 1)})`],
