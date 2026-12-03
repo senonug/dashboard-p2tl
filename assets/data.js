@@ -3,7 +3,8 @@ import { DATASETS } from './datasets.js';
 import { hitungUlang as hitungPaska } from './bersama_paska.js';
 
 const DB_LIMIT = 500 * 1024 * 1024;
-const fmtSize = (b) => (b >= 1e9 ? num(b / 1e9, 2) + ' GB' : b >= 1e6 ? num(b / 1e6, 1) + ' MB' : num(b / 1e3) + ' KB');
+// satuan biner (1 MB = 1.048.576 byte) seperti batas paket Supabase 500 MB
+const fmtSize = (b) => (b >= 1073741824 ? num(b / 1073741824, 2) + ' GB' : b >= 1048576 ? num(b / 1048576, 1) + ' MB' : num(b / 1024) + ' KB');
 const jobs = [];
 const BLN = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
 // Antrean penerapan: file diterapkan satu per satu; skor risiko dihitung sekali setelah antrean kosong
@@ -28,6 +29,66 @@ function kalender(list, label, { cekTurun = true } = {}) {
     return `<td class="calx ${bad ? 'calbad' : turun ? 'calwarn' : 'calok'}" title="${esc(tip)}"><b>${num(x.n)}</b>${ch !== null ? `<small>${ch >= 0 ? '+' : ''}${num(ch, 1)}%</small>` : bad ? '<small>terputus</small>' : ''}</td>`;
   }).join('')}</tr>`).join('');
   return `<div style="font-weight:700;font-size:13px;margin:4px 0 6px">${label}</div><div class="tbox"><table class="tbl cal"><thead><tr><th></th>${BLN.map((m) => `<th>${m}</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table></div>`;
+}
+
+// v1.11: Pemakaian ruang database per jenis data dan per tahun (f_ruang). Admin bisa menghapus satu tahun penuh.
+const RG = [['pra', 'OLAP prabayar', '#2a78d6'], ['paska', 'DPM pascabayar', '#6250d6'], ['dil', 'DIL', '#1baf7a'], ['pemeriksaan', 'Pemeriksaan P2TL', '#eb6834'],
+  ['hitung', 'Hasil hitung (skor, pola, calon)', '#eda100'], ['ts', 'TS terbayar', '#e87ba4'], ['ct', 'Clear Tamper', '#008300'], ['lain', 'Sistem & lainnya', '#B7BDC7']];
+const RT = { pemeriksaan: 'Pemeriksaan P2TL', pra: 'OLAP prabayar', paska: 'DPM pascabayar', ts: 'TS terbayar', ct: 'Clear Tamper' };
+let ruangPesan = ''; // pesan hasil hapus tahun, tetap tampil setelah halaman digambar ulang
+async function ruangCard(ctx, isAdmin) {
+  const box = ctx.el.querySelector('#ruang'); if (!box) return;
+  let r;
+  try { r = await ctx.rpc('f_ruang', {}, { cache: false }); } catch (e) { return; } // fungsi belum terpasang: meteran lama tetap tampil
+  if (!r) return;
+  window.dispatchEvent(new CustomEvent('p2tl-ruang', { detail: r }));
+  if (!box.isConnected) return;
+  const db = +r.db || 0, lim = +r.batas || DB_LIMIT, g = { ...r.grup };
+  g.lain = Math.max(0, db - Object.values(r.grup).reduce((a, b) => a + (+b || 0), 0));
+  const p = db / lim * 100, warna = p >= 90 ? '#d03b3b' : p >= 75 ? '#eda100' : '#1baf7a';
+  const bar = `<div class="meter" style="height:14px;display:flex">${RG.map(([k, , c]) => (g[k] > 0 ? `<i style="width:${g[k] / lim * 100}%;background:${c}" data-tip="${esc(`${RG.find((x) => x[0] === k)[1]}: ${fmtSize(g[k])}`)}"></i>` : '')).join('')}</div>`;
+  const leg = `<div class="legend">${RG.filter(([k]) => g[k] > 0).map(([k, t, c]) => `<span><i class="dot" style="background:${c}"></i>${esc(t)} <b class="mono" style="font-weight:600">${fmtSize(g[k])}</b></span>`).join('')}</div>`;
+  const kini = r.tahun_kini;
+  const baris = [];
+  for (const k of Object.keys(RT)) {
+    const th = r.tahun[k] || [], tot = th.reduce((a, [, n]) => a + n, 0);
+    for (const [y, n] of th) baris.push({ k, y, n, b: tot ? (+r.grup[k] || 0) * n / tot : 0 });
+  }
+  const tabel = baris.length ? `<div class="tbox" style="max-height:340px"><table class="tbl"><thead><tr><th>Data</th><th>Tahun</th><th style="text-align:right">Baris</th><th style="text-align:right">Perkiraan ruang</th>${isAdmin ? '<th></th>' : ''}</tr></thead><tbody>
+    ${baris.map((x) => `<tr><td>${esc(RT[x.k])}</td><td class="mono">${x.y}</td><td style="text-align:right" class="mono">${num(x.n)}</td><td style="text-align:right" class="mono">${fmtSize(x.b)}</td>${isAdmin ? `<td style="text-align:right">${x.y >= kini ? '<span class="sub" style="margin:0">tahun berjalan</span>' : `<button type="button" class="btn sm" data-ht="${x.k}" data-hy="${x.y}" style="border-color:#d03b3b;color:#b42318">Hapus tahun…</button>`}</td>` : ''}</tr>`).join('')}
+    </tbody></table></div>` : empty('Belum ada data');
+  box.innerHTML = `<div class="card" style="gap:10px"><div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap"><h2>Pemakaian ruang database (paket gratis ${num(lim / 1048576)} MB)</h2><span class="mono" style="color:${p >= 75 ? warna : 'inherit'};font-weight:700">${fmtSize(db)} · ${pct(p, 0)}</span></div>
+    ${bar}${leg}
+    ${p >= 90 ? `<div class="note warn">Ruang database hampir penuh. ${isAdmin ? 'Jalankan <b>supabase/pemeliharaan.sql</b> di SQL Editor Supabase, lalu bila masih di atas 90% hapus data tahun lama di tabel di bawah.' : 'Hubungi admin.'}</div>` : ''}
+    <details><summary style="cursor:pointer;font-weight:600;font-size:13px">Rincian per tahun</summary><div style="margin-top:8px;display:flex;flex-direction:column;gap:8px">
+    <p class="sub" style="margin:0">Perkiraan ruang = ukuran jenis data × porsi baris tahun itu. Ruang hasil penghapusan baru kembali setelah admin menjalankan <b>supabase/pemeliharaan.sql</b>.${isAdmin ? ' Hapus tahun tidak bisa dibatalkan dan tercatat di riwayat unggahan. Tahun berjalan hanya bisa dihapus per bulan.' : ''}</p>
+    ${tabel}<span class="sub" id="htm" style="margin:0">${esc(ruangPesan)}</span></div></details></div>`;
+  if (ruangPesan) { box.querySelector('details').open = true; ruangPesan = ''; }
+  box.querySelectorAll('[data-ht]').forEach((b) => {
+    b.onclick = async () => {
+      const k = b.dataset.ht, y = +b.dataset.hy, m = box.querySelector('#htm');
+      const ketik = window.prompt(`Hapus SELURUH data ${RT[k]} tahun ${y}?\nTindakan ini tidak bisa dibatalkan.\n\nKetik ${y} untuk melanjutkan:`);
+      if (ketik === null) return;
+      if (ketik.trim() !== String(y)) { m.textContent = 'Dibatalkan: tahun yang diketik tidak sama.'; return; }
+      box.querySelectorAll('[data-ht]').forEach((x) => { x.disabled = true; });
+      m.textContent = `Menghapus ${RT[k]} ${y}…`;
+      try {
+        const n = await ctx.rpc('f_hapus_tahun', { p_dataset: k, p_tahun: y }, { cache: false });
+        let t = `${num(n)} baris ${RT[k]} ${y} dihapus.`; m.textContent = t;
+        if (k === 'pra' || k === 'paska') {
+          m.textContent = `${t} Menghitung ulang skor risiko…`;
+          try { await ctx.rpc('f_hitung_skor', {}, { cache: false }); t += ' Skor risiko diperbarui.'; } catch (e2) { t += ` Skor risiko gagal dihitung: ${e2.message}`; }
+          m.textContent = t;
+        }
+        if (k === 'pemeriksaan' || k === 'paska') {
+          const awal = t;
+          try { await hitungPaska(ctx, (s2) => { m.textContent = `${awal} ${s2}`; }); t = `${awal} Pola & calon pascabayar diperbarui.`; } catch (e3) { t = `${awal} Pola & calon pascabayar gagal dihitung: ${e3.message}`; }
+          m.textContent = t;
+        }
+        ruangPesan = t; await ctx.refresh(); dataPage(ctx);
+      } catch (er) { m.textContent = er.message; box.querySelectorAll('[data-ht]').forEach((x) => { x.disabled = false; }); }
+    };
+  });
 }
 
 // Target tahunan kWh TS terbayar (dipakai Ringkasan Eksekutif)
@@ -90,7 +151,7 @@ export async function dataPage(ctx) {
     </div>`;
   const kal = card('Kalender data pemakaian', 'Jumlah pelanggan per bulan yang sudah diunggah. Kuning: turun lebih dari 5% dibanding bulan sebelumnya (periksa apakah file lengkap). Merah: unggah terputus, unggah ulang file bulan itu. Arahkan kursor ke kotak untuk rinciannya.',
     kalender(d.paska, 'DPM Paskabayar') + kalender(d.pra, 'OLAP Prabayar') + kalender(d.ct || [], 'Clear Tamper (pelanggan dengan CT)', { cekTurun: false }));
-  const up = canUp ? card('Unggah file baru', 'Tarik satu atau beberapa file sekaligus. Jenis data dikenali otomatis dari judul kolom. Format: .xlsx, .csv, atau .xls (khusus file kecil seperti Clear Tamper). File dibaca di browser Anda, lalu hanya kolom yang dipakai dashboard yang dikirim dalam format CSV ringkas (sekitar setengah ukuran JSON). File aslinya tidak disimpan. NIK dan nomor HP dibuang.',
+  const up = canUp ? card('Unggah file baru', 'Tarik satu atau beberapa file sekaligus. Jenis data dikenali otomatis dari judul kolom. Format: .xlsx, .csv, atau .xls (khusus file kecil seperti Clear Tamper). File dibaca di browser Anda, lalu hanya kolom yang dipakai dashboard yang dikirim dalam format CSV ringkas (sekitar setengah ukuran JSON). File aslinya tidak disimpan. NIK, nomor HP, dan kolom yang tidak dipakai dashboard (mis. nomor meter, status kWh, ganti material) dibuang. Pelanggan DIL berstatus BONGKAR/HAPUS yang belum pernah diperiksa tidak disimpan.',
     `<label class="drop" id="drop" for="fi">${icon(IC.upload, 26, '#1c5cab')}<div style="margin-top:8px;font-weight:700">Tarik file ke sini atau klik untuk memilih</div><div class="sub" style="margin-top:4px">Pemeriksaan P2TL · DPM paskabayar · OLAP prabayar · DIL · Laporan TS terbayar · Clear Tamper</div></label>
      <input type="file" id="fi" multiple accept=".xlsx,.xlsm,.xls,.csv,.txt" class="hidden"><div id="jobs" style="display:flex;flex-direction:column;gap:12px"></div>`)
     : '<div class="note">Akun Anda berperan <b>viewer</b>: dapat melihat dashboard tetapi tidak dapat mengunggah. Hubungi admin untuk akses pengunggah.</div>';
@@ -112,8 +173,9 @@ export async function dataPage(ctx) {
   const log = card('Riwayat unggahan', 'Semua pengguna melihat riwayat yang sama.', table([{ h: 'Waktu', k: 'created_at', f: (v) => `${tglPendek(v)} <small style="color:var(--muted)">${new Date(v).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })}</small>` },
     { h: 'Dataset', k: 'dataset', f: (v) => esc(DATASETS[v]?.label || v) }, { h: 'File', k: 'filename', f: (v) => `<span style="font-size:12px">${esc(v)}</span>` }, { h: 'Periode', k: 'periode', f: (v) => esc(String(v || '').replace(/\d{4}-\d{2}-\d{2}/g, (x) => tglPendek(x)).replace(/\b(20\d{2})(0[1-9]|1[0-2])\b/g, (x) => blthLabel(+x))) },
     { h: 'Baris', k: 'n_rows', r: 1, f: num }, { h: 'Oleh', k: 'uploaded_by', f: (v) => esc(v) }], d.log, { maxh: 380 }));
-  ctx.el.innerHTML = `<div class="grid" style="--min:250px">${cards}</div>${kal}${meter}<div id="tgt"></div>${up}${del}${log}<div id="users"></div>`;
+  ctx.el.innerHTML = `<div class="grid" style="--min:250px">${cards}</div>${kal}<div id="ruang">${meter}</div><div id="tgt"></div>${up}${del}${log}<div id="users"></div>`;
   targetCard(ctx, isAdmin);
+  ruangCard(ctx, isAdmin);
   const df = ctx.el.querySelector('#delf');
   if (df) {
     const dsSel = df.querySelector('#dds'), bSel = df.querySelector('#ddb');

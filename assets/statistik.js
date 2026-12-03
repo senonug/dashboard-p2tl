@@ -11,8 +11,13 @@ const C = { tinggi: '#E24B4A', sedang: '#EF9F27' };
 
 export async function statistikTab(ctx, box, nav) {
   box.innerHTML = '<div class="loading"><span class="spin"></span>Menghitung statistik tanda…</div>';
-  let d, k;
-  try { [d, k] = await Promise.all([ambilPola(ctx), ctx.rpc('f_kondisi_pra', { p_gol: P.gol || null })]); }
+  let d, k, ct;
+  try {
+    const pd = ambilPola(ctx);
+    // kartu Clear Tamper 12 bulan memakai periode yang sama (P diisi ambilPola saat pertama dibuka)
+    const pc = pd.then(() => (P.from ? ctx.rpc('f_ct_pra', { p_from: P.from + '-01', p_to: endOf(P.to), p_gol: P.gol || null }) : null)).catch(() => null);
+    [d, k, ct] = await Promise.all([pd, ctx.rpc('f_kondisi_pra', { p_gol: P.gol || null }), pc]);
+  }
   catch (e) { box.innerHTML = pesanGagal(e); return; }
   if (!ctx.alive()) return;
   if (!d.min) { box.innerHTML = '<div class="note">Belum ada pemeriksaan prabayar yang bisa dihubungkan dengan data OLAP prabayar.</div>'; return; }
@@ -22,6 +27,7 @@ export async function statistikTab(ctx, box, nav) {
     + kesimpulan(c)
     + `<div class="stleg"><span><i style="background:${C.tinggi}"></i>% dari ${num(c.T)} temuan${P.gol ? ' ' + esc(P.gol) : ''}</span><span><i style="background:#B4B2A9"></i>% dari ${num(c.S)} Sesuai</span><span>Kelipatan (×) = hit rate kelompok ÷ rata-rata · <b>Kondisi saat ini</b> dari data terakhir · <b>Bukti</b> dari pemeriksaan ${esc(rentangBln(P.from, P.to))}</span></div>`
     + `<div class="stgrid">${kartuCt(c)}${kartuTok(c)}${kartuJn(c)}${kartuMeter(c)}</div>`
+    + kartuCt12(ct)
     + '<div id="pdaftar"></div>'
     + matriks(c);
   ikatPeriode(ctx, box, () => statistikTab(ctx, box, nav));
@@ -126,6 +132,35 @@ function kartuCt(c) {
   rows.push({ l: 'CT lalu token turun / tidak beli', sub: true, pred: (g) => CT_ADA.has(g.ct) && TURUN.has(g.tok), kon: k ? k.cttok : null, cek: { ct_min: 1, turun_min: 20 }, extra: null, ind: ['ct3', 'tt'], f: { ct_ada: true, tok_turun: true } });
   rows.push({ l: DIM.ct.na, na: true, pred: (g) => g.ct === 'na', kon: konB(k, 'ct', 'na'), f: { ct_b: 'na' } });
   return kartu(c, 'Clear Tamper', 'Jumlah CT dalam 3 bulan. VCC = diminta lewat command center tanpa petugas.', rows, { konBulan: bulanLabel(k, true), konTot: k ? k.tot_c : null });
+}
+// v1.11: tanda pantauan Clear Tamper 12 bulan & pembelian token setelah CT terakhir (f_ct_pra). Belum menambah skor.
+const CT12 = [['1', 'CT 1 kali', { ct12_min: 1 }], ['2-3', 'CT 2–3 kali', { ct12_min: 2 }], ['4+', 'CT ≥4 kali', { ct12_min: 4 }], ['0', 'Tidak ada CT', null], ['na', 'Data CT kurang', null]];
+const CTT = [['tidakbeli', 'Tidak beli token lagi', { ct12_min: 1, ct_turun: 100 }], ['t50', 'Turun ≥50%', { ct12_min: 1, ct_turun: 50 }], ['t20', 'Turun 20–50%', { ct12_min: 1, ct_turun: 20 }],
+  ['stabil', 'Stabil / naik', null], ['kurang', 'Data token kurang (< 2 bulan sebelum/sesudah)', null]];
+function kartuCt12(ct) {
+  if (!ct || !ct.base) return '';
+  const [N, T] = ct.base, base = N ? T / N : 0;
+  const m = (arr) => Object.fromEntries((arr || []).map((x) => [x[0], x.slice(1)]));
+  const J = m(ct.jml), U = m(ct.turun), KJ = m(ct.kini_jml), KU = m(ct.kini_turun);
+  const baris = (def, B, K) => def.map(([b, l, cek]) => {
+    const [n, t] = B[b] || [0, 0], kini = K[b] ? K[b][0] : null;
+    const rate = n ? t / n : null, lift = rate !== null && base ? rate / base : null;
+    const tak = b === 'na' || b === 'kurang';
+    const syarat = !tak && t >= KECIL && lift > 1;
+    const badge = tak ? '<span class="chip">tidak dinilai</span>' : syarat ? '<span class="chip good" title="≥10 temuan dan di atas rata-rata. Bobot skor akan diaktifkan di versi berikutnya setelah disetujui.">memenuhi syarat</span>'
+      : '<span class="chip" title="Belum ≥10 temuan atau tidak di atas rata-rata">pantau</span>';
+    const kon = kini === null ? '<span class="sub" style="margin:0">–</span>'
+      : `<b class="mono">${num(kini)}</b> pelanggan${cek ? ` <button type="button" class="pklink" data-cek='${esc(JSON.stringify(cek))}' data-cl="${esc(l)}">Calon TO →</button>` : ''}`;
+    return `<tr${tak ? ' style="color:var(--muted)"' : ''}><td>${esc(l)}</td><td>${kon}</td><td class="mono" style="text-align:right">${num(t)} / ${num(n)}</td><td class="mono" style="text-align:right">${rate === null ? '–' : pct(rate * 100, 2)}</td>
+      <td class="mono" style="text-align:right;font-weight:700;color:${!tak && lift >= 1.5 && t >= KECIL ? '#A32D2D' : 'inherit'}">${lift === null || tak ? '–' : num(lift, 1) + '×'}</td><td>${badge}</td></tr>`;
+  }).join('');
+  const head = (j) => `<tr><th>${j}</th><th>Kondisi saat ini</th><th style="text-align:right">Temuan / diperiksa</th><th style="text-align:right">Hit rate</th><th style="text-align:right">×</th><th></th></tr>`;
+  const cb = ct.ct_bulan || [];
+  const per = cb[0] ? `Data CT ${blthLabel(cb[0])} – ${blthLabel(cb[1])}` : 'Belum ada data CT';
+  return card('Clear Tamper 12 bulan · tanda pantauan', `Jumlah CT 12 bulan sebelum pemeriksaan, dan pembelian token rata-rata 3 bulan sesudah CT terakhir dibanding 3 bulan sebelumnya. Bukti dari pemeriksaan prabayar ${esc(rentangBln(P.from, P.to))} (rata-rata ${pct(base * 100, 2)}, ${num(T)} temuan dari ${num(N)}). ${esc(per)}${ct.olap_akhir ? `, OLAP s.d. ${blthLabel(ct.olap_akhir)}` : ''}. <b>Belum menambah skor Calon TO</b>: baris berlabel "memenuhi syarat" akan diusulkan menjadi bobot di versi berikutnya.`,
+    `<div class="tbox"><table class="tbl"><thead>${head('JUMLAH CT 12 BULAN')}</thead><tbody>${baris(CT12, J, KJ)}</tbody></table></div>
+     <div class="tbox"><table class="tbl"><thead>${head('PEMBELIAN SETELAH CT TERAKHIR')}</thead><tbody>${baris(CTT, U, KU)}</tbody></table></div>
+     <p class="sub" style="margin:0">Kondisi saat ini: pelanggan prabayar dengan CT dalam 12 bulan terakhir data. Pemeriksaan yang data CT-nya belum tersedia (sebelum bulan pertama data CT) masuk "Data CT kurang". Bila data CT 2025 sudah diunggah, bukti ikut bertambah.</p>`, 'id="pct12"');
 }
 function kartuTok(c) {
   const k = c.k, cek = { t20: { turun_min: 20 }, t50: { turun_min: 50 }, nol1: { nol_min: 1 }, nol2: { nol_min: 2 }, olap0: { olap0: true } };

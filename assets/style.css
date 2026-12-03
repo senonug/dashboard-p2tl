@@ -556,3 +556,9 @@ table.tbl { width: 100%; border-collapse: collapse; font-size: 13px; }
 
 /* v1.10a — Pascabayar: Pola & Profil */
 .chip.baru { background: #EEEDFE; color: #3C3489; }
+
+/* v1.11: pilihan kode baca DPM (ceklis Calon TO pascabayar) */
+.kchips { display: flex; flex-wrap: wrap; gap: 5px; padding-left: 24px; }
+.kchip { font: inherit; font-size: 11.5px; line-height: 1.3; padding: 3px 8px; border-radius: 6px; border: 1px solid #D5D9E0; background: #fff; color: #344054; cursor: pointer; }
+.kchip:hover { border-color: #98A2B3; }
+.kchip.on { background: #E8F1FB; border-color: #1C5CAB; color: #12407A; font-weight: 600; }

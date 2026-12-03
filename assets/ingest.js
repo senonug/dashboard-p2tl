@@ -191,10 +191,13 @@ export async function applyRecords(parsed, cfg, onProgress = () => {}, signal) {
     }
   }
   try { await rpc('f_after_upload', { p_dataset: parsed.ds }); } catch (e) { /* tidak fatal */ }
+  // v1.11: pelanggan DIL berstatus BONGKAR/HAPUS yang belum pernah diperiksa tidak disimpan
+  let dilDibuang = null;
+  if (parsed.ds === 'dil') { try { dilDibuang = await rpc('f_rapikan_dil', {}); } catch (e) { /* fungsi belum terpasang: abaikan */ } }
   const log = { dataset: parsed.ds, filename, periode: parsed.periode, n_rows: n,
     info: { rowsSeen: parsed.stats.rowsSeen, dup: parsed.stats.dup, skipped: parsed.stats.skipped, sheet: parsed.stats.sheet,
             sensitive_dropped: parsed.stats.sensitive, trx: parsed.stats.extra.trx || null, status: parsed.stats.status, kirim_kb: Math.round(bytes / 1024),
-            ...(hasil.length ? { bulan: hasil } : {}) } };
+            ...(hasil.length ? { bulan: hasil } : {}), ...(dilDibuang !== null ? { dil_dibuang: dilDibuang } : {}) } };
   const lr = await fetch(`${url}/rest/v1/upload_log`, { method: "POST", headers: { ...H, Prefer: "return=minimal" }, body: JSON.stringify(log) });
   if (!lr.ok) throw new Error('Gagal mencatat riwayat unggah: ' + (await lr.text()));
   // skor risiko dihitung sekali oleh halaman setelah antrean unggah selesai

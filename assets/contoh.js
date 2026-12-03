@@ -11,6 +11,9 @@ const LAY = {
     bl: { stabil: 'stabil', naik: 'naik ≥20%', t20: 'turun 20–50%', t50: 'turun ≥50%', nol1: 'kWh nol 1 bulan', nol2: 'kWh nol ≥2 bulan',
       lt20: '< 20 jam', '20-40': '20–40 jam', '40-400': '40–400 jam', '400-500': '400–500 jam', '500-720': '500–720 jam', ge720: '≥ 720 jam',
       normal: 'normal', meter: 'masalah meter', tagih: 'lebih/kurang tagih', kosong: 'rumah kosong', rbm: 'tidak sesuai RBM', ganti: 'ganti kWh meter', huruf: 'kode huruf (format baru)',
+      K: 'K · MCB perlu diperiksa', A: 'A · kWh meter macet', B: 'B · kWh meter mundur', C: 'C · kWh meter tidak ada', H: 'H · kWh meter buram/pecah', J: 'J · segel tidak ada',
+      N: 'N · kWh lebih tagih', F: 'F · rumah kosong', D: 'D · tidak sesuai RBM', M: 'M · kWh kurang tagih', E: 'E · rumah tutup', 1: '1 · kWh meter tinggi', I: 'I · meter di dalam bangunan',
+      L: 'L · tarif tidak sesuai', 7: '7 · stan dari pelanggan', 3: '3 · anjing galak', W: 'W · bencana', U: 'U · pemadaman', 2: '2 · ganti kWh meter', lain: 'kode lain',
       le2012: '≤ 2012', '2013-2018': '2013–2018', ge2019: '≥ 2019' },
   },
   pra: {
@@ -61,21 +64,45 @@ function param(lay, extra = {}) {
 }
 
 // Tampilan mode contoh di dalam tab Calon TO. kembali() menutup mode contoh.
-export async function contohTab(ctx, box, lay, { bukaProfil, kembali, pakaiPola }) {
+export async function contohTab(ctx, box, lay, opt) {
+  const { bukaProfil, kembali, pakaiPola } = opt;
   const s = S[lay];
+  if (!s) return;
   const L = LAY[lay];
-  if (!box.querySelector('#cxw')) box.innerHTML = '<div class="loading"><span class="spin"></span>Mencari pelanggan yang cirinya sama…</div>';
-  else box.querySelector('#cxkanan').style.opacity = '.5';
-  let d;
+  const ada = box.querySelector('#cxw');
+  // Satu pencarian saja yang berjalan: perubahan selama pencarian berjalan digabung menjadi satu pencarian berikutnya
+  // (pencarian beruntun membuat server kena batas waktu 30 detik).
+  if (s.jalan) { s.antre = true; return; }
+  if (!ada) box.innerHTML = '<div class="loading"><span class="spin"></span>Mencari pelanggan yang cirinya sama…</div>';
+  else {
+    const k = box.querySelector('#cxkanan'); k.style.opacity = '.45'; k.setAttribute('aria-busy', 'true');
+    const st = box.querySelector('#cxstat'); if (st) st.innerHTML = '<span class="spin" style="width:11px;height:11px;border-width:2px;display:inline-block;margin:0 5px -1px 0"></span>Memuat hasil…';
+  }
+  let d, gagal = null;
+  s.jalan = true;
   try { d = await ctx.rpc('f_contoh_cari', { p: param(lay) }, { cache: false }); }
-  catch (e) {
-    const pasang = /f_contoh_cari|function/i.test(e.message);
-    box.innerHTML = `<div class="kaktif" style="margin-bottom:12px"><span>Mode contoh pola TO</span><button type="button" class="pklink" id="cxbalik">← Kembali ke daftar calon</button></div>`
-      + `<div class="note warn">${pasang ? 'Fitur contoh pola TO belum terpasang di database. Admin perlu menjalankan <b>supabase/update-v1.10b.sql</b> di Supabase SQL Editor.' : esc(e.message)}</div>`;
-    box.querySelector('#cxbalik').onclick = () => { tutupContoh(lay); kembali(); };
+  catch (e) { gagal = e; }
+  finally { s.jalan = false; }
+  if (!ctx.alive() || S[lay] !== s) return;
+  if (s.antre) { s.antre = false; return contohTab(ctx, box, lay, opt); }
+  if (gagal) {
+    const pasang = /f_contoh_cari|function/i.test(gagal.message) && !/timeout|Server sedang/i.test(gagal.message);
+    const pesan = pasang ? 'Fitur contoh pola TO belum terpasang di database. Admin perlu menjalankan <b>supabase/update-v1.10b.sql</b> di Supabase SQL Editor.'
+      : /timeout/i.test(gagal.message) ? 'Pencarian terlalu lama dan dihentikan server (biasanya karena server sedang sibuk). Tunggu sebentar lalu klik "Coba lagi".'
+      : esc(gagal.message);
+    const coba = pasang ? '' : ' <button class="btn sm" type="button" data-cxcoba>Coba lagi</button>';
+    if (ada && box.querySelector('#cxw')) {
+      const k = box.querySelector('#cxkanan'); k.style.opacity = ''; k.removeAttribute('aria-busy');
+      const st = box.querySelector('#cxstat'); if (st) st.textContent = '';
+      k.querySelector('#cxgalat')?.remove();
+      k.insertAdjacentHTML('afterbegin', `<div class="note warn" id="cxgalat">${pesan}${coba}</div>`);
+    } else {
+      box.innerHTML = `<div class="kaktif" style="margin-bottom:12px"><span>Mode contoh pola TO</span><button type="button" class="pklink" id="cxbalik">← Kembali ke daftar calon</button></div><div class="note warn">${pesan}${coba}</div>`;
+      box.querySelector('#cxbalik').onclick = () => { tutupContoh(lay); kembali(); };
+    }
+    box.querySelectorAll('[data-cxcoba]').forEach((b) => { b.onclick = () => contohTab(ctx, box, lay, opt); });
     return;
   }
-  if (!ctx.alive() || S[lay] !== s) return;
   s.ciri = d.ciri; s.min = d.min; s.belum = d.belum;
   const k = d.contoh;
   const kk = d.ciri.length;
@@ -117,10 +144,11 @@ export async function contohTab(ctx, box, lay, { bukaProfil, kembali, pakaiPola 
     <div><h2 style="font-size:14px;margin:4px 0">Yang dicocokkan</h2><div style="display:flex;flex-direction:column">${ciriRows}</div></div>
     <label class="ccek"><input type="checkbox" id="cxbel" ${s.belum ? 'checked' : ''}><span>Syarat: belum diperiksa<input type="number" id="cxbn" value="${esc(s.belum || 6)}" min="1" max="36" step="1" aria-label="Jumlah bulan">bulan</span></label>
     <div class="fld"><label for="cxmin">MINIMAL COCOK</label><select id="cxmin" style="width:100%">${pilih.join('')}</select></div>
+    <div id="cxstat" class="sub" style="margin:0;min-height:16px" role="status"></div>
     <div style="border-top:1px solid var(--line);padding-top:10px;display:flex;flex-direction:column;gap:6px">
       ${pol ? `<div class="sub" style="margin:0">Dibuka dari pola tersimpan <b>${esc(pol.nama)}</b> (${esc(pol.oleh || '')}, ${tglPendek(pol.dibuat)}).</div>` : ''}
       <label for="cxnama" class="sub" style="margin:0;font-weight:700">SIMPAN SEBAGAI POLA TO TIM</label>
-      <input id="cxnama" maxlength="80" style="height:36px;border:1px solid #D5D9E0;border-radius:8px;padding:0 10px;font:inherit;font-size:13px;width:100%" placeholder="${lay === 'paska' ? 'Jam nyala ≥720 + kode huruf' : 'Tidak beli 2 bulan + CT berulang'}" value="${esc(s.nama || '')}">
+      <input id="cxnama" maxlength="80" style="height:36px;border:1px solid #D5D9E0;border-radius:8px;padding:0 10px;font:inherit;font-size:13px;width:100%" placeholder="${lay === 'paska' ? 'Jam nyala ≥720 + kode K' : 'Tidak beli 2 bulan + CT berulang'}" value="${esc(s.nama || '')}">
       <button class="btn pri sm" type="button" id="cxsimpan">Simpan sebagai pola TO</button>
       <div id="cxpesan" class="sub" style="margin:0" role="status">${s.pesan || ''}</div>
       <p class="sub" style="margin:0">Pola tersimpan bisa dipakai semua anggota tim sebagai ceklis di Calon TO. Daftar pelanggan mirip saat ini ikut direkam, supaya terlihat berapa yang kemudian diperiksa dan menjadi temuan. Hanya pembuat pola dan admin yang bisa menghapusnya.</p>
@@ -141,7 +169,7 @@ export async function contohTab(ctx, box, lay, { bukaProfil, kembali, pakaiPola 
     <div class="cgrid">${kiri}${kanan}</div></div>`;
 
   // ---- interaksi
-  const ulang = () => contohTab(ctx, box, lay, { bukaProfil, kembali, pakaiPola });
+  const ulang = () => contohTab(ctx, box, lay, opt);
   box.querySelector('#cxbalik').onclick = () => { tutupContoh(lay); kembali(); };
   box.querySelectorAll('[data-cx]').forEach((c) => {
     c.onchange = () => {

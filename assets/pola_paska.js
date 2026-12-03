@@ -1,6 +1,6 @@
 // Tab "Pola temuan" halaman Pascabayar: telusur balik kasus temuan (v1.10a), meniru pola.js prabayar.
 import { esc, num, pct, rp, card, empty, tglPendek } from './ui.js';
-import { TURUN, NOL, TINGGI, KD_AB, P, ambilPola, pesanGagal, periodeBar, ikatPeriode, isHuruf } from './bersama_paska.js';
+import { TURUN, NOL, TINGGI, KD_AB, P, ambilPola, pesanGagal, periodeBar, ikatPeriode, kodeTeks, kodeGrup } from './bersama_paska.js';
 
 const st = { kDist: '', kInd: [], kExtra: [], kBuka: false, kPenuh: {}, dari: '' };
 
@@ -43,7 +43,7 @@ const IND = [
   ['jn500', 'Jam nyala ≥ 500 jam', 'jn', (k) => TINGGI.has(k.jn_b), (k, x) => x.berJn, 'berdata jam nyala'],
   ['lonjak', 'Lonjakan baca', 'jn', (k) => !!k.lonjak, (k, x) => x.berJn, 'berdata jam nyala'],
   ['kdab', 'Kode baca tidak normal', 'jn', (k) => KD_AB.has(k.kd_b), (k, x) => x.berKd, 'berkode baca'],
-  ['huruf', 'Kode huruf (format baru)', 'jn', (k) => k.kd_b === 'huruf', (k, x) => x.berKd, 'berkode baca'],
+  ['kdmeter', 'Kode gangguan meter (K, A, B, C, H, J)', 'jn', (k) => KD_AB.has(k.kd_b) && kodeGrup(k.kd_b) === 'meter', (k, x) => x.berKd, 'berkode baca'],
 ];
 function lolos(k) {
   const x = olahKasus(k);
@@ -95,8 +95,8 @@ function labelPola(k, x) {
   else if (TINGGI.has(k.jn_b)) L.push(['crit', `Jam nyala ${num(k.jn)}`]);
   else if (ada(k.jn) && k.jn < 40 && k.kw_b !== 'dpm0') L.push(['warn', `Jam nyala ${num(k.jn)}`]);
   if (k.lonjak) L.push(['warn', 'Lonjakan baca']);
-  if (k.kode && isHuruf(k.kode)) L.push(['baru', `Kode ${k.kode} · format baru`]);
-  else if (KD_AB.has(k.kd_b) && k.kode) L.push(['warn', k.kode.toLowerCase().replace(/^\w/, (c) => c.toUpperCase())]);
+  if (KD_AB.has(k.kd_b)) L.push([kodeGrup(k.kd_b) === 'meter' ? 'crit' : 'warn', kodeTeks(k.kd_b)]);
+  else if (k.kd_b === '2') L.push(['', kodeTeks('2')]);
   return L.map(([c, t]) => `<span class="chip ${c}">${esc(t)}</span>`).join('');
 }
 function kartuKasus(k, i) {

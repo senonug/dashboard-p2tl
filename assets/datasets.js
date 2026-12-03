@@ -39,7 +39,7 @@ export const REQUIRED = {
 export const PENTING = {
   pemeriksaan: [
     ['Jenis layanan', 'JENISLAYANAN', 'JENIS_LAYANAN'], ['No agenda', 'NO_AGENDA', 'NOAGENDA'], ['TS AP2T', 'TS_AP2T', 'TS_AP2T_ID'],
-    ['Tanggal SPH', 'TANGGAL_SPH', 'PENETAPAN_TANGGAL_SPH'], ['Tindak lanjut', 'TINDAKLANJUT_PEMERIKSAAN', 'TINDAK_LANJUT'],
+    ['Tanggal SPH', 'TANGGAL_SPH', 'PENETAPAN_TANGGAL_SPH'],
     ['Koordinat', 'LATITUDE', 'LOKASI_LAT_PTG'], ['Gardu', 'GARDU'], ['Pemutusan', 'PEMUTUSAN'], ['Merk meter', 'MERK_METER'],
   ],
   ct: [['Merk meter', 'MEREK_METER'], ['Petugas CT', 'USER_PETUGAS_CT'], ['Beli token terakhir', 'BELI_TOKEN_AKHIR']],
@@ -145,16 +145,15 @@ export function makeMapper(ds, header) {
         id_p2tl: id, idpel: toIdpel(g(row, 'IDPEL')), nama: toText(g(row, 'NAMA')), tarif: toText(g(row, 'TARIF')),
         daya: toInt(g(row, 'DAYA')), gardu: toText(g(row, 'GARDU')), // file sejak Agu 2026 memakai LOKASI_LAT_PTG / LOKASI_LON_PTG (koordinat dari HP petugas)
         lat: toLat(g(row, 'LATITUDE')) ?? toLat(g(row, 'LOKASI_LAT_PTG')), lon: toLon(g(row, 'LONGITUDE')) ?? toLon(g(row, 'LOKASI_LON_PTG')),
-        sesuai_merk: toText(g(row, 'SESUAI_MERK')), merk_meter: toText(g(row, 'MERK_METER')), update_status: toText(g(row, 'UPDATE_STATUS')),
+        merk_meter: toText(g(row, 'MERK_METER')), update_status: toText(g(row, 'UPDATE_STATUS')),
         gol: golOf(g(row, 'UPDATE_STATUS')), peruntukan: toText(g(row, 'PERUNTUKAN')), catatan: toText(g(row, 'CATATAN')),
         pemutusan: toText(g(row, 'PEMUTUSAN')), kwh_ts: toNum(g(row, 'KWH_TS')) || 0, rupiah_ts: toNum(g(row, 'RUPIAH_TS')) || 0,
         rupiah_kwh: toNum(g(row, 'RUPIAH_KWH')) || 0, waktu_periksa: w, tgl: w ? w.slice(0, 10) : null,
         regu: regu ? Number(regu[1]) : toInt(g(row, 'REGU')), petugas: toText(g(row, 'NAMA_PETUGAS')) || toText(g(row, 'USERNAME')) || toText(g(row, 'PETUGAS')),
         sumber: toText(g(row, 'SUMBER')), dlpd: toText(g(row, 'DLPD')), jenislayanan: layanan(g2(row, 'JENISLAYANAN', 'JENIS_LAYANAN')),
-        status_kwh: toText(g(row, 'STATUS_KWH')), ganti_material: toText(g(row, 'GANTI_MATERIAL')), durasi: toInt(g(row, 'DURASI_PERIKSA')),
+        durasi: toInt(g(row, 'DURASI_PERIKSA')),
         ts_ap2t: toText(g2(row, 'TS_AP2T', 'TS_AP2T_ID')), no_agenda: toText(g2(row, 'NO_AGENDA', 'NOAGENDA')),
         tgl_sph: toDate(g2(row, 'TANGGAL_SPH', 'PENETAPAN_TANGGAL_SPH')),
-        tindaklanjut: toText(g2(row, 'TINDAKLANJUT_PEMERIKSAAN', 'TINDAK_LANJUT')), nomor_meter: toText(g(row, 'NOMOR_METER')),
         tahun_meter: th && th > 1980 && th < 2100 ? th : null,
       };
     } };
@@ -185,11 +184,10 @@ export function makeMapper(ds, header) {
       const nama = toText(g(row, 'NAMA'));
       const r = { idpel, nama: nama === '0' ? null : nama, alamat: toText(g(row, 'NAMAPNJ')),
         tarif: toText(g(row, 'TARIF')), daya: toInt(g(row, 'DAYA')), layanan: pemb && /PRABAYAR/i.test(pemb) ? 'PRABAYAR' : 'PASKABAYAR',
-        pembmeter: pemb, status: toText(g(row, 'STATUS DIL')), gardu: toText(g(row, 'NAMA GARDU')),
+        status: toText(g(row, 'STATUS DIL')), gardu: toText(g(row, 'NAMA GARDU')),
         kecamatan: toText(g(row, 'NAMA KECAMATAN')), kelurahan: toText(g(row, 'NAMA KELURAHAN')), merk: toText(g(row, 'MERK METER KWH')),
         tahun_tera: th && th > 1950 && th < 2100 ? th : null, lat: toLat(g(row, 'KOORDINAT X')), lon: toLon(g(row, 'KOORDINAT Y')) };
       // kolom yang tidak ada di file tidak dikirim, agar isi lama di database tidak terhapus
-      if (has('KET KEPERLUAN')) r.keperluan = toText(g(row, 'KET KEPERLUAN'));
       if (has('TGLNYALA PB')) r.tgl_nyala = toDate(g(row, 'TGLNYALA PB'));
       return r;
     } };

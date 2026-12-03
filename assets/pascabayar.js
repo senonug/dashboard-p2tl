@@ -5,7 +5,7 @@ import { polaTab, setTelusur } from './pola_paska.js';
 import { statistikTab } from './statistik_paska.js';
 import { calonTab, setCalonCek, muatCalon } from './calon_paska.js';
 import { setContoh } from './contoh.js';
-import { P, ambilPola, isHuruf } from './bersama_paska.js';
+import { P, ambilPola, kodeKunci, kodeTeks, kodeGrup, KD_AB } from './bersama_paska.js';
 
 let tab = 'statistik';
 let lastId = null;
@@ -16,18 +16,15 @@ const nextB = (b) => (b % 100 === 12 ? b + 89 : b + 1);
 const prevB = (b) => (b % 100 === 1 ? b - 89 : b - 1);
 const addB = (b, n) => { let x = b; for (let i = 0; i < Math.abs(n); i++) x = n > 0 ? nextB(x) : prevB(x); return x; };
 const blthOf = (iso) => Number(iso.slice(0, 4) + iso.slice(5, 7));
-const WARNA = { kwh: '#2a78d6', nol: '#B7BDC7', jn: '#6250d6', kdLama: '#eda100', kdBaru: '#6250d6', lonjak: '#F6C35B', temuan: '#D92D20', sesuai: '#9AA3B2' };
-const KD_SEV = (k) => {
-  if (!k || k === '#N/A') return -1;
-  if (['KWH METER MACET', 'MCB PERLU DIPERIKSA', 'KWH METER TINGGI', 'KWH METER TIDAK ADA', 'KWH METER DIDALAM BANGUNAN', 'KWH METER BURAM/PECAH'].includes(k)) return 6;
-  if (k === 'KWH LEBIH TAGIH' || k === 'KWH KURANG TAGIH') return 5;
-  if (k === 'RUMAH KOSONG') return 4;
-  if (k === 'PELANGGAN TIDAK SESUAI RBM') return 3;
-  if (k === 'GANTI KWH METER') return 2;
-  if (isHuruf(k)) return 1;
-  return 0;
+const WARNA = { kwh: '#2a78d6', nol: '#B7BDC7', jn: '#6250d6', kdMeter: '#eda100', kdBaca: '#7F77DD', lonjak: '#F6C35B', temuan: '#D92D20', sesuai: '#9AA3B2' };
+// v1.11: kode baca resmi. 2 = gangguan meter (K A B C H J), 1 = gangguan baca bertanda, 0 = normal/ganti meter/kode lain, -1 = kosong
+const KD_SEV = (raw) => {
+  const k = kodeKunci(raw);
+  if (!k) return -1;
+  if (!KD_AB.has(k)) return 0;
+  return kodeGrup(k) === 'meter' ? 2 : 1;
 };
-const singkat = (k) => ({ 'RUMAH KOSONG': 'RK', 'KWH LEBIH TAGIH': 'LT', 'KWH KURANG TAGIH': 'KT', 'GANTI KWH METER': 'GM', 'MCB PERLU DIPERIKSA': 'MCB', 'KWH METER MACET': 'MC', 'PELANGGAN TIDAK SESUAI RBM': 'RBM' }[k] || (isHuruf(k) ? k : '!'));
+const singkat = (raw) => { const k = kodeKunci(raw); return k === 'lain' ? '?' : k === 'normal' ? 'Z' : k || ''; };
 
 // Panel tiap tab disimpan: pindah ke tab yang sudah pernah dibuka tidak menggambar ulang.
 const TABS = [['pola', 'Pola temuan'], ['statistik', 'Statistik tanda'], ['calon', 'Calon TO pascabayar'], ['profil', 'Profil pelanggan']];
@@ -158,8 +155,7 @@ function olah(d) {
   }
   if (akhirDpm) for (const b of [0, 1, 2].map((i) => addB(akhirDpm, -i))) {
     const k = U.get(b) && U.get(b).kd, sv = KD_SEV(k);
-    if (sv >= 2) t.push(['w', `Kode baca: ${title(k.toLowerCase())} (${BLN[(b % 100) - 1]})`]);
-    else if (sv === 1) t.push(['b', `Kode ${k} (${BLN[(b % 100) - 1]}) · format baru`]);
+    if (sv >= 1) t.push([sv === 2 ? 'h' : 'w', `Kode baca ${kodeTeks(kodeKunci(k))} (${BLN[(b % 100) - 1]})`]);
   }
   const th = d.dil && d.dil.tahun_tera;
   if (th && th <= 2012) t.push(['w', `Meter tahun ${th}`]);
@@ -186,9 +182,9 @@ function render(d) {
     kpi('Bulan kWh nol (DPM)', s.akhirDpm ? num(s.nolBln.length) : '–', s.nolBln && s.nolBln.length ? s.nolBln.slice(-4).map((b) => BLN[(b % 100) - 1]).join(', ') : 'Dari bulan DPM yang sudah diunggah'),
     kpi('Pemeriksaan terakhir', ap ? tglPendek(ap.tgl) : 'Belum pernah', ap ? (ap.gol === 'Sesuai' ? 'Hasil: Sesuai' : `Hasil: temuan ${esc(ap.gol)}`) : `${num(d.periksa.length)} pemeriksaan tercatat`),
   ].join(''), 190);
-  const kdRows = d.pakai.filter((x) => KD_SEV(x.kd) >= 1).slice().reverse();
+  const kdRows = d.pakai.filter((x) => { const k = kodeKunci(x.kd); return k && k !== 'normal'; }).slice().reverse();
   const kdTbl = card('Kode baca tidak normal', 'Bulan dengan kode baca selain NORMAL / Z dari DPM paskabayar.',
-    kdRows.length ? table([{ h: 'Bulan', k: 'blth', f: (v) => blthLabel(v) }, { h: 'Kode baca', k: 'kd', f: (v) => (isHuruf(v) ? `<span class="chip baru">${esc(v)} · format baru</span>` : esc(v)) },
+    kdRows.length ? table([{ h: 'Bulan', k: 'blth', f: (v) => blthLabel(v) }, { h: 'Kode baca', k: 'kd', f: (v) => { const kk = kodeKunci(v); if (!kk) return esc(v || ''); const sv = KD_SEV(v); return `<span class="chip${sv === 2 ? ' crit' : sv === 1 ? ' warn' : ''}">${esc(kodeTeks(kk))}</span>${String(v).trim().length > 1 && kk !== 'normal' ? ` <span class="sub" style="margin:0">(${esc(v)})</span>` : ''}`; } },
       { h: 'kWh', k: 'kwh', r: 1, f: num }, { h: 'Jam nyala', k: 'jn', r: 1, f: num }], kdRows, { maxh: 280 }) : empty('Semua bulan DPM tercatat NORMAL.'));
   const pRows = d.periksa.slice().reverse();
   const pTbl = card('Riwayat pemeriksaan P2TL', '', pRows.length ? table([{ h: 'Tanggal', k: 'tgl', f: (v) => tglPendek(v) },
@@ -199,9 +195,9 @@ function render(d) {
     { h: 'Catatan', k: 'catatan', wrap: 1, f: (v) => esc(v || '') },
     { h: '', k: 'gol', f: (v, r) => (v && v !== 'Sesuai' && r.tgl ? `<button class="btn sm" type="button" data-ctgl="${esc(r.tgl)}" title="Cari pelanggan lain yang cirinya sama dengan kasus ini">Jadikan contoh</button>` : '') }], pRows, { maxh: 320 }) : empty('Pelanggan ini belum pernah diperiksa.'));
   return head + notPaska + kp + card('kWh, jam nyala, kode baca, dan pemeriksaan per bulan',
-    'Batang biru = kWh DPM sebulan. Batang abu tipis = DPM mencatat 0 kWh. Batang kuning = lonjakan baca (jauh di atas bulan lain). Kotak bergaris = DPM bulan itu belum diunggah atau pelanggan tidak ada di file. Garis ungu = jam nyala (skala kanan). Kotak di bawah grafik = kode baca tidak normal (kuning = format lama, ungu = format baru). Garis tegak = tanggal pemeriksaan P2TL.',
+    'Batang biru = kWh DPM sebulan. Batang abu tipis = DPM mencatat 0 kWh. Batang kuning = lonjakan baca (jauh di atas bulan lain). Kotak bergaris = DPM bulan itu belum diunggah atau pelanggan tidak ada di file. Garis ungu = jam nyala (skala kanan). Kotak di bawah grafik = kode baca tidak normal (kuning = gangguan meter: K, A, B, C, H, J; ungu = gangguan baca: N, F, D, M, E, dll.). Titik abu = normal, ganti kWh meter, atau kode lain. Garis tegak = tanggal pemeriksaan P2TL.',
     `<div style="display:flex;justify-content:flex-end"><div class="seg">${[[12, '12 bulan'], [24, '24 bulan'], [0, 'Semua']].map(([v, t]) => `<button type="button" data-rb="${v}" class="${rentangBln === v ? 'on' : ''}">${t}</button>`).join('')}</div></div>`
-    + chart(d, s) + legend([['kWh DPM', WARNA.kwh], ['kWh nol', WARNA.nol], ['Lonjakan baca', WARNA.lonjak], ['Jam nyala', WARNA.jn], ['Kode baca format lama', WARNA.kdLama], ['Kode baca format baru', WARNA.kdBaru], ['Pemeriksaan: temuan', WARNA.temuan], ['Pemeriksaan: Sesuai', WARNA.sesuai]]))
+    + chart(d, s) + legend([['kWh DPM', WARNA.kwh], ['kWh nol', WARNA.nol], ['Lonjakan baca', WARNA.lonjak], ['Jam nyala', WARNA.jn], ['Kode gangguan meter', WARNA.kdMeter], ['Kode gangguan baca', WARNA.kdBaca], ['Pemeriksaan: temuan', WARNA.temuan], ['Pemeriksaan: Sesuai', WARNA.sesuai]]))
     + kdTbl + pTbl;
 }
 
@@ -239,8 +235,8 @@ function chart(d, s) {
       else g += `<rect x="${bx}" y="${y(v)}" width="${bw}" height="${T + ih - y(v)}" rx="3" fill="${WARNA.kwh}" data-tip="${tip}"/>`;
       if (!lonjak(u)) pts.push([x + cw / 2, yj(+u.jn || 0), b, u]);
       const sv = KD_SEV(u.kd);
-      if (sv >= 1) { const baru = sv === 1; g += `<rect x="${x + cw / 2 - 11}" y="${kdY - 8}" width="22" height="16" rx="3" fill="${baru ? WARNA.kdBaru : WARNA.kdLama}" data-tip="${esc(`${blthLabel(b)}: kode baca ${u.kd}${baru ? ' (format baru)' : ''}`)}"/><text x="${x + cw / 2}" y="${kdY + 4}" font-size="9" font-weight="700" text-anchor="middle" fill="#fff">${esc(singkat(u.kd))}</text>`; }
-      else if (sv === 0) g += `<circle cx="${x + cw / 2}" cy="${kdY}" r="2.5" fill="#D5D9E0" data-tip="${esc(`${blthLabel(b)}: kode baca ${u.kd}`)}"/>`;
+      if (sv >= 1) g += `<rect x="${x + cw / 2 - 9}" y="${kdY - 8}" width="18" height="16" rx="3" fill="${sv === 2 ? WARNA.kdMeter : WARNA.kdBaca}" data-tip="${esc(`${blthLabel(b)}: kode baca ${kodeTeks(kodeKunci(u.kd))}`)}"/><text x="${x + cw / 2}" y="${kdY + 4}" font-size="9.5" font-weight="700" text-anchor="middle" fill="#fff">${esc(singkat(u.kd))}</text>`;
+      else if (sv === 0) g += `<circle cx="${x + cw / 2}" cy="${kdY}" r="2.5" fill="#D5D9E0" data-tip="${esc(`${blthLabel(b)}: kode baca ${kodeTeks(kodeKunci(u.kd))}`)}"/>`;
     }
     const tahunan = b % 100 === 1 || i === 0;
     const lab = tahunan ? `${BLN[(b % 100) - 1]} ${String(Math.floor(b / 100)).slice(2)}` : BLN[(b % 100) - 1];

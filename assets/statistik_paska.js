@@ -3,7 +3,7 @@
 //   - Kondisi saat ini: pelanggan di DPM bulan terakhir (f_kondisi_paska) → diperiksa sesudah bulan data → temuan → belum diperiksa.
 //   - Bukti: kondisi 3 bulan DPM sebelum setiap pemeriksaan dalam periode (f_pola_paska): % temuan vs % Sesuai + kelipatan.
 import { esc, num, pct, rp, kpi, card, grid, table, legend, tglPendek, exportXlsx } from './ui.js';
-import { DIM, JN_CEK, TURUN, CEK_DARI, KECIL, P, ambilPola, pesanGagal, periodeBar, ikatPeriode, endOf, rentangBln, blthL, geserB } from './bersama_paska.js';
+import { DIM, JN_CEK, TURUN, CEK_DARI, KECIL, P, ambilPola, pesanGagal, periodeBar, ikatPeriode, endOf, rentangBln, blthL, geserB, KODE_URUT, kodeTeks, kodeGrup, kodeKunci } from './bersama_paska.js';
 
 const st = { mRow: 'kw', mCol: 'jn', merkPenuh: false };
 const C = { tinggi: '#E24B4A' };
@@ -11,12 +11,13 @@ const DIMS = ['kw', 'jn', 'kd', 'th', 'dy'];
 
 export async function statistikTab(ctx, box, nav) {
   box.innerHTML = '<div class="loading"><span class="spin"></span>Menghitung statistik tanda…</div>';
-  let d, k;
-  try { [d, k] = await Promise.all([ambilPola(ctx), ctx.rpc('f_kondisi_paska', { p_gol: P.gol || null })]); }
+  let d, k, bb;
+  try { [d, k, bb] = await Promise.all([ambilPola(ctx), ctx.rpc('f_kondisi_paska', { p_gol: P.gol || null }), ctx.rpc('f_calon_paska_bobot', { p: {} }).catch(() => null)]); }
   catch (e) { box.innerHTML = pesanGagal(e); return; }
   if (!ctx.alive()) return;
   if (!d.min) { box.innerHTML = '<div class="note">Belum ada pemeriksaan pascabayar yang bisa dihubungkan dengan data DPM paskabayar.</div>'; return; }
   const c = siapkan(d, k);
+  c.bobot = Object.fromEntries(((bb && bb.bobot) || []).map((x) => [`${x.dim}:${x.b}`, x]));
   box.innerHTML = periodeBar(ctx, d)
     + ringkasan(c)
     + kesimpulan(c)
@@ -77,7 +78,7 @@ function kesimpulan(c) {
   }
   pas.sort((a, b) => b.lift - a.lift);
   const jarang = R.filter((r) => r.n >= 300 && r.lift !== null && r.lift <= 0.6).sort((a, b) => a.lift - b.lift).slice(0, 3);
-  const baris = (r, pasangan) => `<button type="button" class="kcrow" data-tl='${esc(JSON.stringify({ extra: [].concat(r.extra) }))}'><b style="color:${r.lift >= 3 ? '#B42318' : '#8A5A00'}">${num(r.lift, 1)}×</b><span>${esc(r.l)}${r.b === 'huruf' ? ' <span class="chip baru" style="font-size:10.5px;padding:1px 6px">format baru</span>' : ''} <small>· ${num(r.t)} temuan dari ${num(r.n)} pemeriksaan${pasangan ? ' · pasangan' : ''}</small></span><span class="pklink">Lihat kasus →</span></button>`;
+  const baris = (r, pasangan) => `<button type="button" class="kcrow" data-tl='${esc(JSON.stringify({ extra: [].concat(r.extra) }))}'><b style="color:${r.lift >= 3 ? '#B42318' : '#8A5A00'}">${num(r.lift, 1)}×</b><span>${esc(r.l)} <small>· ${num(r.t)} temuan dari ${num(r.n)} pemeriksaan${pasangan ? ' · pasangan' : ''}</small></span><span class="pklink">Lihat kasus →</span></button>`;
   return card(`Kesimpulan${P.gol ? ' — temuan ' + esc(P.gol) : ''}`, `${num(c.T)} temuan dari ${num(c.d.n)} pemeriksaan pascabayar ${esc(rentangBln(P.from, P.to))} (rata-rata ${pct(c.base * 100, 2)}). Hanya tanda dengan ≥${KECIL} temuan yang disimpulkan. Klik baris untuk melihat kasusnya.`,
     (kuat.length ? `<div class="kcgrid">${kuat.map((r) => baris(r)).join('')}</div>` : `<div class="sub" style="margin:0">Belum ada tanda yang cukup kuat — temuan per kelompok masih di bawah ${KECIL} atau tidak di atas rata-rata.</div>`)
     + (pas.length ? `<div class="kgrp" style="margin-top:8px">PASANGAN TERKUAT</div><div class="kcgrid">${pas.slice(0, 2).map((r) => baris(r, true)).join('')}</div>` : '')
@@ -101,7 +102,7 @@ function kartu(c, judul, ket, rows, { konBulan, konTot }) {
     })() : `<div class="stfun"><i>${r.na ? 'tidak dinilai' : r.konKet || '–'}</i></div>`;
     const tip = `${r.l}: ${num(b.t)} temuan dari ${num(b.n)} pemeriksaan (hit rate ${b.rate === null ? '–' : pct(b.rate, 2)})`;
     return `<div class="strow${r.sub ? ' sub' : ''}${lemah ? ' lemah' : ''}">
-      <div class="stl">${r.sub ? '↳ ' : ''}${esc(r.l)}${r.baru ? ' <span class="chip baru" style="font-size:10px;padding:0 6px">format baru</span>' : ''}${r.na ? '<small>tidak dinilai</small>' : kecil ? `<small>sampel kecil (${num(b.t)} temuan)</small>` : ''}${r.ket ? `<small>${esc(r.ket)}</small>` : ''}</div>
+      <div class="stl">${r.sub ? '↳ ' : ''}${esc(r.l)}${r.tag || ''}${r.na ? '<small>tidak dinilai</small>' : kecil ? `<small>sampel kecil (${num(b.t)} temuan)</small>` : ''}${r.ket ? `<small>${esc(r.ket)}</small>` : ''}</div>
       ${kon}
       <button type="button" class="stb" ${r.extra ? `data-tl='${esc(JSON.stringify({ extra: [r.extra] }))}'` : ''} data-pf='${esc(JSON.stringify(r.f))}' data-pl="${esc(judul.replace(/<[^>]+>/g, '') + ': ' + r.l)}" data-tip="${esc(tip)}" ${b.n ? '' : 'disabled'}>
         <span class="stbars"><i style="width:${Math.max(b.pt / mx * 100, b.t ? 2 : 0).toFixed(1)}%;background:${lemah ? '#F09595' : C.tinggi}"></i><i style="width:${Math.max(b.ps / mx * 100, b.s ? 1 : 0).toFixed(1)}%;background:#B4B2A9"></i></span>
@@ -140,11 +141,24 @@ function kartuJn(c) {
 }
 function kartuKd(c) {
   const k = c.k;
-  const KET = { meter: 'macet, MCB, tinggi, tidak ada, di dalam bangunan, buram/pecah', huruf: 'DPM format baru (F, 2, N, D, K, …); Z dianggap normal' };
-  const rows = DIM.kd.opts.map(([b, l]) => baris(c, k, 'kd', b, b === 'huruf' ? 'Kode huruf' : l, { ket: KET[b], baru: b === 'huruf' }));
+  // bobot skor per kode: +n bila sudah terbukti (≥10 temuan, di atas rata-rata), "pantau" bila buktinya belum cukup
+  const tag = (b) => {
+    if (b === 'normal') return '';
+    const x = c.bobot ? c.bobot[`kd:${b}`] : null;
+    const st = 'font-size:10px;padding:0 6px;margin-left:4px';
+    if (x && x.bobot > 0) return ` <span class="chip crit" style="${st}" title="Bobot skor Calon TO">+${num(x.bobot)}</span>`;
+    if (x && x.t >= KECIL && x.lift !== null && +x.lift <= 1) return ` <span class="chip" style="${st}" title="Hit rate tidak di atas rata-rata">0 · di bawah rata-rata</span>`;
+    return ` <span class="chip" style="${st};background:#FAEEDA;color:#633806" title="Bukti belum cukup untuk bobot; bisa dipakai sebagai ceklis">pantau</span>`;
+  };
+  const grup = (g) => KODE_URUT.filter((b) => kodeGrup(b) === g).map((b) => {
+    const r = baris(c, k, 'kd', b, kodeTeks(b), { tag: tag(b) });
+    r.b = bukti(c, r.pred);
+    return r;
+  }).filter((r) => r.b.n > 0 || (r.kon && r.kon[0] > 0));
+  const rows = [{ sep: 'Gangguan meter' }, ...grup('meter'), { sep: 'Gangguan baca' }, ...grup('baca'), { sep: 'Normal' }, ...grup('normal')];
   rows.push({ l: DIM.kd.na, na: true, pred: (g) => g.kd === 'na', kon: konB(k, 'kd', 'na'), f: { kd_b: 'na' } });
-  return kartu(c, 'Kode baca DPM', 'Kode keterangan baca meter dalam 3 bulan (pengganti kartu Clear Tamper di prabayar). Bila ada beberapa kode, dipakai yang paling berat.', rows, { konBulan: bulanLabel(k), konTot: k ? k.tot : null })
-    .replace('</section>', '<div class="note warn" style="margin-top:6px"><b>Format baru:</b> mulai DPM Oktober 2026 kode baca berupa huruf (Z, F, 2, N, D, K, …), berbeda dari bulan sebelumnya. Sampai ada pemetaan resmi, kode huruf selain Z dikelompokkan sebagai "Kode huruf" dengan label <span class="chip baru">format baru</span>; Z dianggap Normal.</div></section>');
+  return kartu(c, 'Kode baca DPM', 'Kode baca meter 3 bulan sebelum diperiksa. Format lama (teks, s.d. Sep 2026) dan format baru (huruf, sejak Okt 2026) digabung menurut daftar resmi. Bila ada beberapa kode, dipakai yang paling penting (gangguan meter lebih dulu). Kode tanpa pemeriksaan dan tanpa pelanggan saat ini tidak ditampilkan.', rows, { konBulan: bulanLabel(k), konTot: k ? k.tot : null })
+    .replace('</section>', '<div class="note" style="margin-top:6px">Bobot diberikan otomatis bila temuan ≥10 dan hit rate di atas rata-rata (aturan yang sama dengan tanda lain). <b>Pantau</b> = buktinya belum cukup, tetap bisa dipakai sebagai ceklis di Calon TO. Ganti kWh meter (2) tidak menambah skor.</div></section>');
 }
 function kartuMeter(c) {
   const k = c.k;
@@ -218,7 +232,7 @@ async function daftar(ctx, box, f, label, nav) {
     { h: 'Rp TS', k: 'rupiah_ts', r: 1, f: (v, x) => (v ? rp(v) + (x.ts_wajar === false ? ' <small style="color:#8A5A00">⚠</small>' : '') : '–') },
     { h: 'kWh sebelum → jendela', k: 'w1', r: 1, f: (v, x) => `${x.w0 === null ? '–' : num(x.w0)} → ${v === null ? '–' : num(v)} <small style="color:var(--muted)">${esc(KWL[x.kw_b] || '')}</small>` },
     { h: 'Jam nyala', k: 'jn', r: 1, f: (v, x) => (v === null ? '–' : num(v)) + (x.lonjak ? ' <small style="color:#8A5A00">lonjakan</small>' : '') },
-    { h: 'Kode baca', k: 'kode', f: (v) => (!v ? '–' : /^[A-Y0-9]$/.test(v) ? `<span class="chip baru">${esc(v)} · format baru</span>` : esc(v)) },
+    { h: 'Kode baca', k: 'kode', f: (v) => (!v ? '–' : esc(kodeTeks(kodeKunci(v)))) },
     { h: 'Meter', k: 'merk', f: (v, x) => `${esc(v || '–')}${x.th ? ` (${x.th})` : ''}` },
     { h: '', k: 'idpel', f: () => '<span class="pklink">Profil →</span>' }];
   el.innerHTML = card(`Daftar pemeriksaan: ${esc(label)}`, `${num(r.total)} pemeriksaan, ${num(r.temuan)} temuan (${pct(r.total ? r.temuan / r.total * 100 : 0, 2)}). ${r.total > r.rows.length ? `Menampilkan ${num(r.rows.length)} pertama; temuan di atas.` : 'Temuan di atas.'} Klik baris untuk membuka profil pelanggan.`,

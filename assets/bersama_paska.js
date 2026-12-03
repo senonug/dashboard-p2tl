@@ -3,10 +3,34 @@
 // pengambilan data f_pola_paska, dan hitung ulang tiga tahap (pola, calon, kondisi saat ini).
 import { esc, tglPendek } from './ui.js';
 
+// Kode baca DPM menurut daftar resmi (v1.11). Teks format lama (s.d. Sep 2026) dipetakan ke huruf format baru.
+export const KODE = {
+  K: ['MCB perlu diperiksa', 'meter'], A: ['kWh meter macet', 'meter'], B: ['kWh meter mundur', 'meter'], C: ['kWh meter tidak ada', 'meter'],
+  H: ['kWh meter buram/pecah', 'meter'], J: ['Segel tidak ada', 'meter'],
+  N: ['kWh lebih tagih', 'baca'], F: ['Rumah kosong', 'baca'], D: ['Pelanggan tidak sesuai RBM', 'baca'], M: ['kWh kurang tagih', 'baca'],
+  E: ['Rumah tutup', 'baca'], 1: ['kWh meter tinggi', 'baca'], I: ['kWh meter di dalam bangunan', 'baca'], L: ['Tarif tidak sesuai', 'baca'],
+  7: ['Stan dari pelanggan', 'baca'], 3: ['Anjing galak', 'baca'], W: ['Bencana', 'baca'], U: ['Pemadaman', 'baca'], 2: ['Ganti kWh meter', 'baca'],
+  lain: ['Kode lain', 'baca'], normal: ['Normal (Z)', 'normal'],
+};
+export const KODE_URUT = ['K', 'A', 'B', 'C', 'H', 'J', 'N', 'F', 'D', 'M', 'E', '1', 'I', 'L', '7', '3', 'W', 'U', '2', 'lain', 'normal'];
+const TEKS_LAMA = { 'MCB PERLU DIPERIKSA': 'K', 'KWH METER MACET': 'A', 'KWH METER MUNDUR': 'B', 'KWH METER TIDAK ADA': 'C', 'KWH METER BURAM/PECAH': 'H',
+  'SEGEL TIDAK ADA': 'J', 'KWH LEBIH TAGIH': 'N', 'RUMAH KOSONG': 'F', 'PELANGGAN TIDAK SESUAI RBM': 'D', 'KWH KURANG TAGIH': 'M', 'RUMAH TUTUP': 'E',
+  'KWH METER TINGGI': '1', 'KWH METER DIDALAM BANGUNAN': 'I', 'TARIF TIDAK SESUAI': 'L', 'STAN DARI PELANGGAN': '7', 'ANJING GALAK': '3',
+  BENCANA: 'W', PEMADAMAN: 'U', 'GANTI KWH METER': '2', NORMAL: 'normal', Z: 'normal' };
+// kode mentah DPM (teks lama atau huruf baru) → kunci kode; null bila kosong
+export const kodeKunci = (raw) => {
+  const t = String(raw ?? '').trim().toUpperCase();
+  if (!t || t === '#N/A') return null;
+  return TEKS_LAMA[t] || (KODE[t] ? t : 'lain');
+};
+// "K · MCB perlu diperiksa" (kunci kode) / "Normal (Z)"
+export const kodeTeks = (k) => (k === 'normal' || k === 'lain' ? KODE[k][0] : KODE[k] ? `${k} · ${KODE[k][0]}` : String(k || ''));
+export const kodeGrup = (k) => (KODE[k] || [null, 'baca'])[1];
+
 export const DIM = {
   kw: { label: 'Pemakaian kWh', key: 'kw_b', opts: [['stabil', 'Stabil'], ['naik', 'Naik ≥20%'], ['t20', 'Turun 20–50%'], ['t50', 'Turun ≥50%'], ['nol1', 'kWh nol 1 bulan'], ['nol2', 'kWh nol ≥2 bulan'], ['dpm0', 'Tidak ada di DPM']], na: 'Data kWh kurang' },
   jn: { label: 'Jam nyala', key: 'jn_b', opts: [['lt20', '< 20 jam'], ['20-40', '20–40 jam'], ['40-400', '40–400 jam (wajar)'], ['400-500', '400–500 jam'], ['500-720', '500–720 jam'], ['ge720', '≥ 720 jam']], na: 'Tidak bisa dihitung' },
-  kd: { label: 'Kode baca DPM', key: 'kd_b', opts: [['normal', 'Normal'], ['meter', 'Masalah meter'], ['tagih', 'KWH lebih/kurang tagih'], ['kosong', 'Rumah kosong'], ['rbm', 'Tidak sesuai RBM'], ['ganti', 'Ganti kWh meter'], ['huruf', 'Kode huruf (format baru)']], na: 'Kode tidak ada' },
+  kd: { label: 'Kode baca DPM', key: 'kd_b', opts: KODE_URUT.map((k) => [k, kodeTeks(k)]), na: 'Tidak ada kode baca' },
   th: { label: 'Tahun meter', key: 'th_b', opts: [['le2012', '≤ 2012'], ['2013-2018', '2013–2018'], ['ge2019', '≥ 2019']], na: 'Tidak tercatat' },
   dy: { label: 'Daya', key: 'dy_b', opts: [['450', '450 VA'], ['900', '900 VA'], ['1300', '1.300 VA'], ['2200', '2.200 VA'], ['3500-5500', '3.500–5.500 VA'], ['gt5500', '> 5.500 VA']], na: 'Tidak tercatat' },
 };
@@ -14,13 +38,14 @@ export const JN_CEK = 'Data DPM tidak wajar (> 2.160 jam)';
 export const TURUN = new Set(['t20', 't50', 'nol1', 'nol2']);
 export const NOL = new Set(['nol1', 'nol2']);
 export const TINGGI = new Set(['500-720', 'ge720']);
-export const KD_AB = new Set(['meter', 'tagih', 'kosong', 'rbm']);
+// kode "tidak normal" = semua kecuali normal, ganti kWh meter (2), dan kode lain
+export const KD_AB = new Set(KODE_URUT.filter((k) => !['normal', '2', 'lain'].includes(k)));
 export const KECIL = 10; // temuan < 10 = sampel kecil
 // Ceklis Calon TO yang sesuai dengan tiap kelompok tanda
 export const CEK_DARI = {
   kw: { t20: { turun_min: 20 }, t50: { turun_min: 50 }, nol1: { nol_min: 1 }, nol2: { nol_min: 2 } },
   jn: { lt20: { jn_max: 20 }, '20-40': { jn_max: 40 }, '400-500': { jn_min: 400 }, '500-720': { jn_min: 500 }, ge720: { jn720: true } },
-  kd: { meter: { kd_ab: true }, tagih: { kd_ab: true }, kosong: { kd_ab: true }, huruf: { huruf: true } },
+  kd: Object.fromEntries([...KD_AB].map((k) => [k, { kode: [k] }])),
   th: { le2012: { th_max: 2012 } },
   dy: { 450: { daya_max: 450 } },
 };

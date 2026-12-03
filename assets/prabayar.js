@@ -17,7 +17,7 @@ const prevB = (b) => (b % 100 === 1 ? b - 89 : b - 1);
 const addB = (b, n) => { let x = b; for (let i = 0; i < Math.abs(n); i++) x = n > 0 ? nextB(x) : prevB(x); return x; };
 const blthOf = (iso) => Number(iso.slice(0, 4) + iso.slice(5, 7));
 const isVcc = (u) => String(u || '').trim().toUpperCase() === 'VCC';
-const WARNA = { kwh: '#2a78d6', tidak: '#B7BDC7', vcc: '#e34948', ptg: '#eda100', temuan: '#6250d6', sesuai: '#9AA3B2' };
+const WARNA = { kwh: '#2a78d6', tidak: '#B7BDC7', vcc: '#e34948', ptg: '#eda100', temuan: '#6250d6', sesuai: '#9AA3B2', ctSeb: '#344054', ctTurun: '#D92D20' };
 
 // Panel tiap tab disimpan: pindah ke tab yang sudah pernah dibuka tidak menggambar ulang (v1.9c6).
 const TABS = [['pola', 'Pola temuan'], ['statistik', 'Statistik tanda'], ['calon', 'Calon TO prabayar'], ['profil', 'Profil pelanggan']];
@@ -163,6 +163,16 @@ function olah(d) {
     const z = ses.length ? ses.reduce((x, y) => x + y, 0) / ses.length : null;
     if (a && z !== null) { s.turunCt = (z - a) / a * 100; if (s.turunCt <= -50) t.push(['h', `Token turun ${num(-s.turunCt)}% sejak CT ${blthLabel(f0)}`]); else if (s.turunCt <= -20) t.push(['w', `Token turun ${num(-s.turunCt)}% sejak CT ${blthLabel(f0)}`]); }
   }
+  // v1.11: rata-rata token 3 bulan sebelum vs 3 bulan sesudah CT TERAKHIR (sama dengan kartu Clear Tamper 12 bulan; minimal 2 bulan berdata)
+  if (ctB.length) {
+    const m = ctB[ctB.length - 1];
+    const ambil = (arr) => arr.filter((b) => b <= akhir).map((b) => [b, tok(b)]).filter(([, v]) => v !== null);
+    const seb = ambil([3, 2, 1].map((i) => addB(m, -i))), ses = ambil([1, 2, 3].map((i) => addB(m, i)));
+    const rata = (a) => a.reduce((x, [, v]) => x + v, 0) / a.length;
+    s.ctAkhir = { m, seb: seb.length >= 2 ? { a: seb[0][0], z: seb[seb.length - 1][0], v: rata(seb) } : null, ses: ses.length >= 2 ? { a: ses[0][0], z: ses[ses.length - 1][0], v: rata(ses) } : null };
+    const { seb: A, ses: Z } = s.ctAkhir;
+    if (A && Z && A.v > 0) s.ctAkhir.turun = (A.v - Z.v) / A.v * 100;
+  }
   if (s.tidak12 >= 2) t.push(['h', `Tidak beli token ${s.tidak12} bulan`]); else if (s.tidak12 === 1) t.push(['w', 'Tidak beli token 1 bulan']);
   if (s.jn3 !== null && s.jn3 < 40) t.push([s.jn3 < 20 ? 'h' : 'w', `Jam nyala ${num(s.jn3)} jam`]);
   const th = (d.dil && d.dil.tahun_tera) || (d.ct.length ? d.ct[d.ct.length - 1].thn_meter : null);
@@ -205,9 +215,9 @@ function render(d) {
     { h: 'Catatan', k: 'catatan', wrap: 1, f: (v) => esc(v || '') },
     { h: '', k: 'gol', f: (v, r) => (v && v !== 'Sesuai' && r.tgl ? `<button class="btn sm" type="button" data-ctgl="${esc(r.tgl)}" title="Cari pelanggan lain yang cirinya sama dengan kasus ini">Jadikan contoh</button>` : '') }], pRows, { maxh: 320 }) : empty('Pelanggan ini belum pernah diperiksa.'));
   return head + notPra + kp + card('Token, Clear Tamper, dan pemeriksaan per bulan',
-    `Batang biru = kWh token yang dibeli sebulan. Batang abu tipis = bulan data OLAP ada tetapi pelanggan tidak membeli. Kotak bergaris = OLAP bulan itu belum diunggah. Titik di bawah grafik = permintaan CT (satu titik satu kali). Garis tegak = tanggal pemeriksaan P2TL.`,
+    `Batang biru = kWh token yang dibeli sebulan. Batang abu tipis = bulan data OLAP ada tetapi pelanggan tidak membeli. Kotak bergaris = OLAP bulan itu belum diunggah. Titik di bawah grafik = permintaan CT (satu titik satu kali). Garis mendatar putus-putus = rata-rata token 3 bulan sebelum dan sesudah CT terakhir (merah bila turun ≥20%). Garis tegak = tanggal pemeriksaan P2TL.`,
     `<div style="display:flex;justify-content:flex-end"><div class="seg">${[[12, '12 bulan'], [24, '24 bulan'], [0, 'Semua']].map(([v, t]) => `<button type="button" data-rb="${v}" class="${rentangBln === v ? 'on' : ''}">${t}</button>`).join('')}</div></div>`
-    + chart(d, s) + legend([['kWh token', WARNA.kwh], ['Tidak beli', WARNA.tidak], ['CT lewat VCC', WARNA.vcc], ['CT oleh petugas', WARNA.ptg], ['Pemeriksaan: temuan', WARNA.temuan], ['Pemeriksaan: Sesuai', WARNA.sesuai]]))
+    + chart(d, s) + legend([['kWh token', WARNA.kwh], ['Tidak beli', WARNA.tidak], ['CT lewat VCC', WARNA.vcc], ['CT oleh petugas', WARNA.ptg], ['Rata-rata token sebelum/sesudah CT terakhir', WARNA.ctSeb], ['Pemeriksaan: temuan', WARNA.temuan], ['Pemeriksaan: Sesuai', WARNA.sesuai]]))
     + ctTbl + pTbl;
 }
 
@@ -251,6 +261,21 @@ function chart(d, s) {
     if (n <= 26 || i % 2 === 0 || b % 100 === 1) g += `<text x="${x + cw / 2}" y="${labY}" font-size="10.5" text-anchor="middle" fill="${b % 100 === 1 ? '#0E1726' : '#5F6879'}" font-weight="${b % 100 === 1 ? 700 : 400}">${lab}</text>`;
   });
   g += `<text x="${L - 6}" y="${ctY + 4}" font-size="10.5" text-anchor="end" fill="#5F6879">CT</text>`;
+  // v1.11: garis putus-putus rata-rata token 3 bulan sebelum dan sesudah CT terakhir
+  const ca = s.ctAkhir;
+  if (ca && ca.seb && ca.ses) {
+    const garis = (seg, col, lab) => {
+      const i0 = bl.indexOf(seg.a), i1 = bl.indexOf(seg.z);
+      if (i0 < 0 || i1 < 0) return '';
+      const x0 = xi(i0) + 3, x1 = xi(i1) + cw - 3, yy = y(seg.v);
+      const tip = esc(`${lab}: rata-rata ${num(seg.v)} kWh/bulan (${blthLabel(seg.a)} – ${blthLabel(seg.z)})`);
+      return `<line x1="${x0}" x2="${x1}" y1="${yy}" y2="${yy}" stroke="${col}" stroke-width="2.2" stroke-dasharray="6 4"/><rect x="${x0}" y="${yy - 5}" width="${x1 - x0}" height="10" fill="transparent" data-tip="${tip}"/>`
+        + `<text x="${x1}" y="${yy - 5}" font-size="10" font-weight="700" text-anchor="end" fill="${col}">${num(seg.v)}</text>`;
+    };
+    const t = ca.turun ?? 0;
+    g += garis(ca.seb, WARNA.ctSeb, `Sebelum CT ${blthLabel(ca.m)}`)
+      + garis(ca.ses, t >= 20 ? WARNA.ctTurun : WARNA.ctSeb, `Sesudah CT ${blthLabel(ca.m)}${ca.turun !== undefined ? ` (${t > 0 ? 'turun' : 'naik'} ${num(Math.abs(t))}%)` : ''}`);
+  }
   let xLalu = -99, naik = 0;
   for (const p of s.per) {
     const b = blthOf(p.tgl), i = bl.indexOf(b);

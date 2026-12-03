@@ -168,6 +168,18 @@ function bindFilters() {
 }
 
 let routeSeq = 0;
+// v1.11: peringatan untuk admin bila ruang database ≥ 90%
+function bannerRuang() {
+  const r = S.ruang;
+  if (!r || S.me?.role !== 'admin' || !r.batas || r.db / r.batas < 0.9) return '';
+  return `<div class="note warn" id="rgban">Ruang database terpakai <b>${Math.round(r.db / r.batas * 100)}%</b> dari batas paket. Buka <a href="#/data">Kelola &amp; Unggah Data</a> → <b>Pemakaian ruang database</b> untuk merapikan atau menghapus data tahun lama.</div>`;
+}
+function pasangBanner() {
+  const lama = document.getElementById('rgban'); if (lama) lama.remove();
+  const h = document.querySelector('#main > header'), b = bannerRuang();
+  if (h && b) h.insertAdjacentHTML('afterend', b);
+}
+window.addEventListener('p2tl-ruang', (e) => { S.ruang = e.detail; pasangBanner(); });
 async function route() {
   const k = (location.hash.replace(/^#\/?/, '').split('?')[0]) || 'ringkasan';
   const nav = NAV.find((n) => n[0] === k) || NAV[0];
@@ -177,7 +189,7 @@ async function route() {
   const seq = ++routeSeq;
   const noData = !S.meta.n_periksa && nav[0] !== 'data';
   const tanpaFilter = nav[0] === 'data' || nav[0] === 'prabayar' || nav[0] === 'pascabayar';
-  main.innerHTML = `<header><div class="ph-eyebrow">Pemeriksaan P2TL · ${nav[0] === 'data' ? 'pengelolaan data' : nav[0] === 'prabayar' ? 'pelanggan prabayar' : nav[0] === 'pascabayar' ? 'pelanggan pascabayar' : rentang(S.f.from, S.f.to)}</div><h1>${nav[1]}</h1><p class="ph-sub">${nav[3]}</p></header>
+  main.innerHTML = `<header><div class="ph-eyebrow">Pemeriksaan P2TL · ${nav[0] === 'data' ? 'pengelolaan data' : nav[0] === 'prabayar' ? 'pelanggan prabayar' : nav[0] === 'pascabayar' ? 'pelanggan pascabayar' : rentang(S.f.from, S.f.to)}</div><h1>${nav[1]}</h1><p class="ph-sub">${nav[3]}</p></header>${bannerRuang()}
     ${tanpaFilter || noData ? '' : filterBar(nav[0])}<div id="page" style="display:flex;flex-direction:column;gap:18px"><div class="loading"><span class="spin"></span>Memuat data…</div></div>`;
   if (!tanpaFilter && !noData) bindFilters();
   const page = document.getElementById('page');
@@ -214,6 +226,7 @@ async function boot() {
   }
   shell();
   route();
+  if (S.me?.role === 'admin') rpc('f_ruang', {}, { cache: false }).then((r) => { S.ruang = r; pasangBanner(); }).catch(() => {});
 }
 
 let booted = false;

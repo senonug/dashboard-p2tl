@@ -1,7 +1,7 @@
 // Tab "Calon TO pascabayar" halaman Pascabayar (v1.10a), meniru calon.js prabayar.
 // Data dari f_calon_paska (tabel calon_paska) dan f_calon_paska_bobot (bobot + uji mundur).
 import { esc, num, pct, kpi, card, grid, empty, tglPendek, title, exportXlsx } from './ui.js';
-import { P, blthL, geserB, hitungUlang } from './bersama_paska.js';
+import { P, blthL, geserB, hitungUlang, KODE_URUT, KD_AB, kodeTeks } from './bersama_paska.js';
 import { contohAktif, contohTab, setContoh, ambilPolaTim, polaTimCard, ikatPolaTim } from './contoh.js';
 
 const CEK = [
@@ -10,8 +10,7 @@ const CEK = [
   ['jn_max', 'Jam nyala < {v} jam', 40, 5, 400],
   ['jn_min', 'Jam nyala ≥ {v} jam', 500, 100, 2000],
   ['jn720', 'Jam nyala ≥ 720 jam (melebihi batas daya)'],
-  ['kd_ab', 'Kode baca tidak normal (masalah meter, lebih/kurang tagih, rumah kosong)'],
-  ['huruf', 'Kode huruf (format baru)'],
+  ['kode', 'Kode baca DPM 3 bulan terakhir salah satu dari:', 'kode'],
   ['daya_max', 'Daya ≤ {v} VA', 450, 450, 200000],
   ['th_max', 'Meter tahun ≤ {v}', 2012, 1990, 2030],
   ['belum_bulan', 'Belum diperiksa {v} bulan terakhir', 6, 1, 36],
@@ -19,10 +18,10 @@ const CEK = [
 const DIML = { kw: 'Pemakaian kWh', jn: 'Jam nyala', kd: 'Kode baca', th: 'Tahun meter', dy: 'Daya', lonjak: 'Lonjakan baca' };
 const BL = { stabil: 'stabil', naik: 'naik ≥20%', t20: 'turun 20–50%', t50: 'turun ≥50%', nol1: 'kWh nol 1 bulan', nol2: 'kWh nol ≥2 bulan', dpm0: 'tidak ada di DPM',
   lt20: '< 20 jam', '20-40': '20–40 jam', '40-400': '40–400 jam', '400-500': '400–500 jam', '500-720': '500–720 jam', ge720: '≥ 720 jam', cek: 'data tidak wajar',
-  normal: 'normal', meter: 'masalah meter', tagih: 'lebih/kurang tagih', kosong: 'rumah kosong', rbm: 'tidak sesuai RBM', ganti: 'ganti kWh meter', huruf: 'kode huruf (format baru)',
   le2012: '≤ 2012', '2013-2018': '2013–2018', ge2019: '≥ 2019', 450: '450 VA', 900: '900 VA', 1300: '1.300 VA', 2200: '2.200 VA', '3500-5500': '3.500–5.500 VA', gt5500: '> 5.500 VA',
   ya: '1 bulan', na: 'data belum ada' };
 const PER = 50;
+const lab = (x) => (x.dim === 'kd' ? kodeTeks(x.b) : BL[x.b] || x.b);
 
 const simpan = (k, v) => { try { localStorage.setItem('p2tl_calonpaska_' + k, JSON.stringify(v)); } catch (e) { /* abaikan */ } };
 const baca = (k, d) => { try { const v = localStorage.getItem('p2tl_calonpaska_' + k); return v ? JSON.parse(v) : d; } catch (e) { return d; } };
@@ -30,14 +29,18 @@ const st = { cek: baca('cek', {}), hanya: baca('hanya', false), pola: baca('pola
 
 // Dipanggil dari tab Statistik tanda: terapkan ceklis yang sesuai dengan kelompok tanda
 export function setCalonCek(cek, label = '') {
-  st.cek = Object.fromEntries(Object.entries(cek).map(([k, v]) => [k, v === true ? { on: true } : { on: true, v: Number(v) }]));
+  st.cek = Object.fromEntries(Object.entries(cek).map(([k, v]) => [k, v === true ? { on: true } : Array.isArray(v) ? { on: true, v } : { on: true, v: Number(v) }]));
   st.hanya = true; st.hal = 0; st.dari = label;
   simpan('cek', st.cek); simpan('hanya', st.hanya);
 }
 
 function param(extra = {}) {
   const p = {};
-  for (const [k, , def] of CEK) { const c = st.cek[k]; if (c && c.on) p[k] = def === undefined ? true : Number(c.v ?? def); }
+  for (const [k, , def] of CEK) {
+    const c = st.cek[k];
+    if (!c || !c.on) continue;
+    if (def === 'kode') { if (Array.isArray(c.v) && c.v.length) p.kode = c.v; } else p[k] = def === undefined ? true : Number(c.v ?? def);
+  }
   if (st.hanya) p.hanya_lolos = true;
   if (st.pola) p.pola = st.pola;
   if (st.kec) p.kec = st.kec;
@@ -53,7 +56,7 @@ export function muatCalon(ctx) {
   for (const k of ['limit', 'offset', 'belum_bulan', 'hanya_lolos', 'kec', 'gardu', 'kategori', 'tarif', 'q', 'pola']) delete pb[k];
   return Promise.all([ctx.rpc('f_calon_paska', { p }), ctx.rpc('f_calon_paska_bobot', { p: pb })]);
 }
-const cekAktif = () => !!st.pola || CEK.some(([k]) => st.cek[k] && st.cek[k].on);
+const cekAktif = () => !!st.pola || CEK.some(([k, , def]) => st.cek[k] && st.cek[k].on && (def !== 'kode' || (Array.isArray(st.cek[k].v) && st.cek[k].v.length)));
 
 export async function calonTab(ctx, box, bukaProfil) {
   if (contohAktif('paska')) {
@@ -90,7 +93,7 @@ function jendela(d) {
   const win = i.a ? [0, 1, 2, 3, 4, 5].map((k) => geserB(i.a, -k)) : [];
   const kurang = ol.filter((x) => win.includes(x.bl) && med && x.n < med * 0.9);
   const hilang = win.filter((bl) => !ol.some((x) => x.bl === bl));
-  return `<div class="note">Kondisi terkini setiap pelanggan di DPM ${esc(blthL(i.a))}. kWh dan jam nyala: ${esc(kw)}. Kode baca: 3 bulan terakhir (kode huruf = format baru). Dihitung ulang otomatis setelah unggah${i.dibuat ? `, terakhir ${tglPendek(i.dibuat)}` : ''}.</div>`
+  return `<div class="note">Kondisi terkini setiap pelanggan di DPM ${esc(blthL(i.a))}. kWh dan jam nyala: ${esc(kw)}. Kode baca: 3 bulan terakhir, format lama dan baru digabung menurut daftar resmi. Dihitung ulang otomatis setelah unggah${i.dibuat ? `, terakhir ${tglPendek(i.dibuat)}` : ''}.</div>`
     + (kurang.length || hilang.length ? `<div class="note warn"><b>Periksa kelengkapan DPM:</b> ${[...kurang.map((x) => `${blthL(x.bl)} hanya ${num(x.n)} pelanggan (bulan lain ±${num(med)})`), ...hilang.map((bl) => `${blthL(bl)} belum diunggah`)].join(', ')}.</div>` : '')
     + (i.n_lonjak || i.n_cek ? `<div class="note warn"><b>Data DPM perlu dicek:</b> ${num(i.n_lonjak || 0)} pelanggan punya bulan dengan lonjakan baca (jam nyala ≥720 dan ≥5× bulan lain, mis. setelah ganti meter) — bulan itu tidak ikut dirata-rata dan diberi label <span class="chip warn">Lonjakan baca</span>. ${num(i.n_cek || 0)} pelanggan punya jam nyala di atas 2.160 jam (kemungkinan angka stand) — tidak diberi skor, berlabel <span class="chip warn">cek</span>, dan ditaruh di bawah daftar.</div>` : '');
 }
@@ -98,13 +101,22 @@ function jendela(d) {
 function panel(ctx, d, b) {
   const rows = CEK.map(([k, lab, def, mn, mx]) => {
     const c = st.cek[k] || {};
+    if (def === 'kode') {
+      // pilihan: kode yang muncul di pemeriksaan pascabayar (bobot) + yang sudah dipilih
+      const ada = new Set([...(b.bobot || []).filter((x) => x.dim === 'kd').map((x) => x.b), ...(Array.isArray(c.v) ? c.v : [])]);
+      const bob = Object.fromEntries((b.bobot || []).filter((x) => x.dim === 'kd').map((x) => [x.b, x.bobot]));
+      const pil = Array.isArray(c.v) ? c.v : KODE_URUT.filter((x) => bob[x] > 0);
+      const chips = KODE_URUT.filter((x) => KD_AB.has(x) || x === '2').filter((x) => ada.has(x)).map((x) =>
+        `<button type="button" class="kchip${pil.includes(x) ? ' on' : ''}" data-kc="${esc(x)}" aria-pressed="${pil.includes(x)}" title="${esc(kodeTeks(x))}${bob[x] > 0 ? ` · bobot +${bob[x]}` : ''}">${esc(kodeTeks(x))}</button>`).join('');
+      return `<div class="ccek" style="flex-direction:column;align-items:stretch;gap:6px"><label style="display:flex;gap:8px;align-items:flex-start;cursor:pointer"><input type="checkbox" data-ck="kode" ${c.on ? 'checked' : ''}><span>${esc(lab)}</span></label><div class="kchips" data-kcs>${chips || '<span class="sub" style="margin:0">Belum ada kode baca di data pemeriksaan.</span>'}</div></div>`;
+    }
     const inp = def === undefined ? '' : `<input type="number" data-cv="${k}" value="${esc(c.v ?? def)}" min="${mn}" max="${mx}" step="1" aria-label="Ambang ${esc(lab.replace('{v}', ''))}">`;
     const parts = lab.split('{v}');
     return `<label class="ccek"><input type="checkbox" data-ck="${k}" ${c.on ? 'checked' : ''}><span>${esc(parts[0])}${inp}${esc(parts[1] || '')}</span></label>`;
   }).join('');
   const bb = (b.bobot || []).filter((x) => x.bobot > 0).sort((x, y) => y.bobot - x.bobot);
-  const nol = (b.bobot || []).filter((x) => x.bobot === 0 && ['dpm0', 'ganti', 'rbm', 'naik', 'cek'].includes(x.b));
-  const bobot = bb.length ? `<div class="cbob">${bb.map((x) => `<span data-tip="${esc(`${DIML[x.dim]}: ${BL[x.b] || x.b} — ${num(x.t)} temuan dari ${num(x.n)} pemeriksaan, ${num(+x.lift, 1)}× rata-rata`)}">${esc(DIML[x.dim])}: ${esc(BL[x.b] || x.b)}</span><b>${num(x.bobot)}</b>`).join('')}</div>`
+  const nol = (b.bobot || []).filter((x) => x.bobot === 0 && (['dpm0', 'naik', 'cek'].includes(x.b) || (x.dim === 'kd' && x.b === '2')));
+  const bobot = bb.length ? `<div class="cbob">${bb.map((x) => `<span data-tip="${esc(`${DIML[x.dim]}: ${lab(x)} — ${num(x.t)} temuan dari ${num(x.n)} pemeriksaan, ${num(+x.lift, 1)}× rata-rata`)}">${esc(DIML[x.dim])}: ${esc(BL[x.b] || x.b)}</span><b>${num(x.bobot)}</b>`).join('')}</div>`
     : '<div class="sub">Belum ada tanda yang cukup kuat untuk diberi bobot.</div>';
   return `<aside class="card cpanel" style="gap:10px">
     <div><h2>Aturan wajib (ceklis)</h2><p class="sub">Pelanggan harus memenuhi semua yang dicentang. Ambang bisa diubah.</p></div>
@@ -117,7 +129,7 @@ function panel(ctx, d, b) {
     <div style="border-top:1px solid var(--line);padding-top:10px;display:flex;flex-direction:column;gap:8px"><h2 style="font-size:14px">Bobot skor otomatis</h2>
       <p class="sub">Dari tab Pola temuan: ${num(b.pola_t)} temuan dari ${num(b.pola_n)} pemeriksaan pascabayar. Bobot = kelipatan hit rate × 10, dibatasi 5–35; tanda dengan kurang dari 10 temuan atau tidak di atas rata-rata diberi 0. Skor = jumlah bobot, maksimal 100. Data DPM tidak wajar tidak diberi skor.</p>
       ${bobot}
-      ${nol.length ? `<p class="sub" style="margin-top:6px">Bobot 0: ${esc(nol.map((x) => `${DIML[x.dim]} ${BL[x.b] || x.b} (${num(x.t)}/${num(x.n)})`).join(', '))}.</p>` : ''}</div>
+      ${nol.length ? `<p class="sub" style="margin-top:6px">Bobot 0: ${esc(nol.map((x) => `${DIML[x.dim]} ${lab(x)} (${num(x.t)}/${num(x.n)})`).join(', '))}.</p>` : ''}</div>
     ${['uploader', 'admin'].includes(ctx.me?.role) ? '<button class="btn sm" type="button" id="chit">Hitung ulang skor</button>' : ''}
   </aside>`;
 }
@@ -167,8 +179,7 @@ function tanda(r) {
     else if (r.jn < 40) t.push([r.jn < 20 ? 'crit' : 'warn', `Jam nyala ${num(r.jn)}`]);
   }
   if (r.lonjak) t.push(['warn', 'Lonjakan baca']);
-  if (r.kd_b === 'huruf') t.push(['baru', `Kode ${r.kode} · format baru`]);
-  else if (['meter', 'tagih', 'kosong', 'rbm'].includes(r.kd_b) && r.kode) t.push(['warn', title(r.kode.toLowerCase())]);
+  if (r.kd_b && !['normal', 'na', 'lain'].includes(r.kd_b)) t.push([r.kd_b === '2' ? '' : 'warn', kodeTeks(r.kd_b)]);
   if (r.daya && r.daya <= 450) t.push(['warn', 'Daya 450']);
   if (r.th && r.th <= 2012) t.push(['warn', `Meter ${r.th}`]);
   return t.length ? t.map(([c, x]) => `<span class="chip ${c}">${esc(x)}</span>`).join(' ') : '<span style="color:var(--muted)">–</span>';
@@ -204,7 +215,8 @@ function ikat(ctx, box, d, bukaProfil) {
     const cek = {};
     box.querySelectorAll('[data-ck]').forEach((c) => {
       const k = c.dataset.ck, inp = box.querySelector(`[data-cv="${k}"]`);
-      const v = inp && inp.value !== '' && Number.isFinite(+inp.value) ? +inp.value : (st.cek[k] || {}).v;
+      let v = inp && inp.value !== '' && Number.isFinite(+inp.value) ? +inp.value : (st.cek[k] || {}).v;
+      if (k === 'kode') { const sel = [...box.querySelectorAll('[data-kc].on')].map((x) => x.dataset.kc); v = sel; }
       cek[k] = { on: c.checked, ...(v !== undefined ? { v } : {}) };
     });
     return { cek, hanya: box.querySelector('#chanya').checked };
@@ -212,6 +224,13 @@ function ikat(ctx, box, d, bukaProfil) {
   const sama = () => { const dr = draf(); return JSON.stringify(dr.cek) === JSON.stringify(Object.fromEntries(CEK.map(([k]) => [k, { on: !!(st.cek[k] || {}).on, ...((st.cek[k] || {}).v !== undefined ? { v: st.cek[k].v } : {}) }]))) && dr.hanya === !!st.hanya; };
   const tandai = () => { const u = !sama(); box.querySelector('#cubah').style.display = u ? '' : 'none'; box.querySelector('#cterap').classList.toggle('pulse', u); };
   box.querySelectorAll('[data-ck], #chanya').forEach((c) => { c.onchange = tandai; });
+  box.querySelectorAll('[data-kc]').forEach((x) => {
+    x.onclick = () => {
+      const on = !x.classList.contains('on'); x.classList.toggle('on', on); x.setAttribute('aria-pressed', String(on));
+      const cb = box.querySelector('[data-ck="kode"]'); if (cb) cb.checked = !!box.querySelector('[data-kc].on');
+      tandai();
+    };
+  });
   box.querySelectorAll('[data-cv]').forEach((c) => {
     c.onclick = (e) => { e.preventDefault(); e.stopPropagation(); c.focus(); };
     c.oninput = () => { const cb = box.querySelector(`[data-ck="${c.dataset.cv}"]`); if (cb && !cb.checked) cb.checked = true; tandai(); };
@@ -232,7 +251,7 @@ function ikat(ctx, box, d, bukaProfil) {
       exportXlsx(`calon-to-pascabayar-${new Date().toISOString().slice(0, 10)}.xlsx`, [['Calon TO pascabayar', r.rows.map((x) => ({
         ...(r.cek ? { 'Lolos ceklis': x.lolos ? 'Ya' : '' } : {}), Skor: x.data_cek ? 'cek data' : x.skor, IDPEL: x.idpel, Nama: x.nama, Alamat: x.alamat, Tarif: x.tarif, Daya: x.daya, Gardu: x.gardu,
         Kelurahan: title(x.kelurahan || ''), Kecamatan: title(x.kecamatan || ''), 'kWh sebelum': x.w0, 'kWh 3 bln terakhir': x.w1, 'Kelompok kWh': BL[x.kw_b], 'Bulan kWh nol': x.nol,
-        'Jam nyala': x.jn, 'Kelompok jam nyala': BL[x.jn_b], 'Lonjakan baca': x.lonjak ? 'Ya' : '', 'Kode baca': x.kode, 'Kelompok kode baca': BL[x.kd_b], 'Merk meter': x.merk, 'Tahun meter': x.th,
+        'Jam nyala': x.jn, 'Kelompok jam nyala': BL[x.jn_b], 'Lonjakan baca': x.lonjak ? 'Ya' : '', 'Kode baca (DPM)': x.kode, 'Kode baca': x.kd_b && x.kd_b !== 'na' ? kodeTeks(x.kd_b) : '', 'Merk meter': x.merk, 'Tahun meter': x.th,
         'Periksa terakhir': x.periksa_tgl, 'Hasil terakhir': x.periksa_gol, Lat: x.lat, Lon: x.lon }))]]);
       dl.textContent = r.total > r.rows.length ? `Terunduh ${num(r.rows.length)} teratas` : 'Unduh Excel';
     } catch (e) { dl.textContent = 'Gagal: ' + e.message; }
