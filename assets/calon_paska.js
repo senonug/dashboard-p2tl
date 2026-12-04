@@ -165,7 +165,7 @@ function saring(ctx) {
     <button class="btn pri" type="submit">Terapkan</button><button class="btn" type="button" id="cdl">Unduh Excel</button></form>`;
 }
 
-function tanda(r) {
+export function tanda(r) {
   const t = [];
   if (r.data_cek) t.push(['warn', 'Cek data DPM']);
   const tr = r.w0 > 0 && r.w1 !== null ? (r.w1 - r.w0) / r.w0 * 100 : null;

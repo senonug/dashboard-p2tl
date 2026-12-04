@@ -152,7 +152,7 @@ function saring(ctx) {
     <button class="btn pri" type="submit">Terapkan</button><button class="btn" type="button" id="cdl">Unduh Excel</button></form>`;
 }
 
-function tanda(r) {
+export function tanda(r) {
   const t = [];
   if (r.ct_n >= 2) t.push([r.ct_n >= 4 ? 'crit' : 'warn', `CT ${r.ct_n}×`]);
   else if (r.ct_n === 1) t.push(['', 'CT 1×']);

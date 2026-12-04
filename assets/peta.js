@@ -1,8 +1,10 @@
-// ======================= PETA KERJA (v1.8b) =======================
+// ======================= PETA KERJA (v1.8b; v1.12: calon TO dari skor baru) =======================
 // Satu peta Leaflet: grid cakupan bertingkat (500/250/100 m), titik pemeriksaan per golongan,
 // calon TO berisiko (dikelompokkan saat zoom jauh), pencarian pelanggan terdekat.
 // Panel konteks di kanan berganti isi: panduan / hasil cari / detail sel / detail titik.
 import { C, GOLC, GOL_ORDER, GOL_DESC, RAMP, esc, num, pct, rp, ratio, empty, golChip, icon, IC, tglPendek, blthLabel, title, exportXlsx, rentang, table } from './ui.js';
+import { tanda as tandaPra } from './calon.js';
+import { tanda as tandaPaska } from './calon_paska.js';
 
 const FINE = 0.0005; // kotak dasar ±55 m; sel = FINE × k
 const LVL = { 10: '±500 m', 5: '±250 m', 2: '±100 m' };
@@ -16,6 +18,8 @@ const EV_RAMP = ['#efe7fb', '#d5c3f4', '#b49bea', '#8f6fda', '#6a4bc4'];
 const ZERO_FILL = '#F5A623', ZERO_LINE = '#B86E00';
 const RISK_C = { Tinggi: '#b42318', Sedang: '#f08a24' };
 const NON_DIL = '#7a3412';
+const POLA_C = '#7F77DD'; // lapisan Pola TO tim
+const LAYN = { pas: 'Pascabayar', pra: 'Prabayar' };
 const SES_C = '#7d8aa0';
 const GOLS = ['Sesuai', ...GOL_ORDER];
 const gmaps = (lat, lon) => `https://www.google.com/maps/search/?api=1&query=${lat},${lon}`;
@@ -23,8 +27,9 @@ const L = () => window.L;
 
 let pkMap = null;
 const PK = {
-  lay: { grid: true, periksa: true, risiko: true }, klik: 'sel', view: null, fitKey: null, entered: false, legOpen: null,
-  lvl: 'auto', warna: 'cakupan', gol: new Set(GOL_ORDER), rkat: { Tinggi: true, Sedang: true },
+  lay: { grid: true, periksa: true, risiko: true, pola: false }, klik: 'sel', view: null, fitKey: null, entered: false, legOpen: null,
+  // v1.12 (keputusan Seno 4 Des): bawaan hanya pascabayar skor Tinggi; prabayar & Sedang dinyalakan bila perlu
+  lvl: 'auto', warna: 'cakupan', gol: new Set(GOL_ORDER), rkat: { Tinggi: true, Sedang: false }, rlay: { pas: true, pra: false },
   panel: 'intro', cell: null, det: null, ptSel: null,
   q: '', mode: 'dil', rad: 100, pt: null, results: null, near: null, msg: '',
 };
@@ -32,11 +37,21 @@ const PK = {
 const chipKat = (k) => `<span class="chip" style="background:${k === 'Tinggi' ? 'var(--crit-bg)' : 'var(--warn-bg)'};color:${k === 'Tinggi' ? 'var(--crit)' : 'var(--warn)'}">${k} </span>`;
 const katOf = (s) => (s >= 60 ? 'Tinggi' : s >= 35 ? 'Sedang' : null);
 const skorBadge = (s) => { const k = katOf(s); return k ? `<span class="chip" style="background:${k === 'Tinggi' ? 'var(--crit-bg)' : 'var(--warn-bg)'};color:${k === 'Tinggi' ? 'var(--crit)' : 'var(--warn)'}">Skor ${num(s)}</span>` : ''; };
+// penanda wajik (pascabayar) untuk legenda & tombol
+const dia = (c) => `<i class="dot" style="background:${c};border-radius:1px;transform:rotate(45deg) scale(.85);box-shadow:0 0 0 2px #0E1726"></i>`;
 const dot = (c, ring = false) => `<i class="dot" style="background:${c};${ring ? 'box-shadow:0 0 0 2px #0E1726;border-radius:50%' : 'border-radius:50%'}"></i>`;
 const golCol = (g) => (g === 'Sesuai' ? SES_C : GOLC[g] || C.s3);
 
 // halaman otomatis turun ke peta hanya saat pertama kali dibuka (bukan saat filter berganti)
 window.addEventListener('hashchange', () => { if (!/^#\/?cakupan/.test(location.hash)) PK.entered = false; });
+
+// v1.12: jumlah calon per sel/kelompok menurut layanan yang dinyalakan (A = pascabayar, P = prabayar)
+function terapLay(cells, risk) {
+  const a = PK.rlay.pas, p = PK.rlay.pra;
+  for (const c of cells) { c.rt = (a ? c.rtA : 0) + (p ? c.rtP : 0); c.rs = (a ? c.rsA : 0) + (p ? c.rsP : 0); }
+  for (const r of risk) { r.t = (a ? r.tA : 0) + (p ? r.tP : 0); r.s = (a ? r.sA : 0) + (p ? r.sP : 0); }
+}
+const efekRisk = (r) => [(PK.rlay.pas ? r.t : 0) + (PK.rlay.pra ? r.tp || 0 : 0), (PK.rlay.pas ? r.s : 0) + (PK.rlay.pra ? r.sp || 0 : 0)];
 
 export async function cakupan(ctx) {
   if (pkMap) { try { PK.view = [pkMap.getCenter(), pkMap.getZoom()]; pkMap.remove(); } catch (e) { /* abaikan */ } pkMap = null; }
@@ -71,11 +86,14 @@ export async function cakupan(ctx) {
   const mkGrid = (g) => {
     const kk = g.k;
     const cells = g.cells.map((c) => ({ i: c[0], j: c[1], k: kk, pop: c[2], ins: c[3], tm: c[4], pra: c[5], lat: +c[6], lon: +c[7], kel: c[8], kec: c[9],
-      last: c[10], gardu: c[11] || null, ever: c[12], rt: c[13], rs: c[14], cov: ratio(c[3], c[2]), evp: ratio(c[12], c[2]) }));
-    return { k: kk, box: !!g.box, cells, cellBy: new Map(cells.map((c) => [`${c.i},${c.j}`, c])), risk: g.risk.map((r) => ({ i: r[0], j: r[1], t: r[2], s: r[3], lat: +r[4], lon: +r[5] })),
+      last: c[10], gardu: c[11] || null, ever: c[12], rtA: c[13], rsA: c[14], rtP: c[15] || 0, rsP: c[16] || 0, cov: ratio(c[3], c[2]), evp: ratio(c[12], c[2]) }));
+    const risk = g.risk.map((r) => ({ i: r[0], j: r[1], tA: r[2], sA: r[3], lat: +r[4], lon: +r[5], tP: r[6] || 0, sP: r[7] || 0 }));
+    terapLay(cells, risk);
+    return { k: kk, box: !!g.box, cells, cellBy: new Map(cells.map((c) => [`${c.i},${c.j}`, c])), risk,
       zero: g.zero, dataMin: g.data_min };
   };
   G = mkGrid(g0);
+  let polaD = null, polaLoad = null; // lapisan Pola TO tim (dimuat saat dinyalakan)
   const pts = (d.points || []).map((p) => ({ lat: +p[0], lon: +p[1], gol: p[2], idpel: p[3], nama: p[4], rp: p[5], tgl: p[6] })).filter((p) => p.lat && p.lon);
   let sesPts = null, sesLoad = null; // titik Sesuai: dimuat hanya bila chip Sesuai dinyalakan
   const loadSesuai = () => {
@@ -99,7 +117,7 @@ export async function cakupan(ctx) {
   const kpiZero = () => (PK.warna === 'belum'
     ? st('pkz', 'BELUM PERNAH DIPERIKSA', num(G.zero.never_plg), `${num(G.zero.never_cells)} sel ${LVL[G.k]} kosong sama sekali${G.box ? ' (area layar)' : ''}`, `Pelanggan aktif yang belum pernah diperiksa sejak ${sinceTxt()} s.d. akhir periode${G.box ? ' — dihitung untuk area peta yang sedang dimuat' : ''}`, '#6a4bc4')
     : st('pkz', 'BELUM TERSENTUH', num(G.zero.cells), `sel ${LVL[G.k]}${G.box ? ' di layar' : ''} · ${num(G.zero.pop)} pelanggan`, `Sel grid ${LVL[G.k]} tanpa pemeriksaan pada periode ini${G.box ? ' (area peta yang sedang dimuat)' : ''}`, '#B86E00'));
-  const kpiRisk = () => { const [t, s] = riskTot(); return st('pkr', 'CALON TO', num(t + s), `${num(t)} tinggi · ${num(s)} sedang${G.box ? ' (layar)' : ''}`, 'Skor dari DPM/OLAP terbaru; pelanggan yang diperiksa 90 hari terakhir tidak dihitung', RISK_C.Tinggi); };
+  const kpiRisk = () => { const [t, s] = riskTot(); const ly = ['pas', 'pra'].filter((x) => PK.rlay[x]).map((x) => LAYN[x].toLowerCase()).join(' + ') || 'tidak ada layanan dipilih'; return st('pkr', 'CALON TO', num(t + s), `${num(t)} tinggi · ${num(s)} sedang${G.box ? ' (layar)' : ''}`, `Skor baru dari menu Calon TO (${ly}); pelanggan yang diperiksa 90 hari terakhir tidak dihitung`, RISK_C.Tinggi); };
   const kp = `<div class="pkstat">
     <div class="pkst pkper"><span class="lbl">PERIODE</span><b>${esc(rentang(ctx.f.from, ctx.f.to))}</b><button type="button" class="pklink" id="pkper">Ubah filter ↑</button></div>
     ${st('pka', 'PELANGGAN AKTIF', num(k.aktif), `${num(k.pra)} prabayar`, `${num(k.pra)} prabayar · ${num(k.aktif - k.pra)} paskabayar (DIL)`)}
@@ -112,6 +130,7 @@ export async function cakupan(ctx) {
   const segBtn = (attr, val, lbl, on) => `<button type="button" data-${attr}="${val}" class="${on ? 'on' : ''}">${lbl}</button>`;
   const sesLbl = d.sesuai_semua ? 'Sesuai' : 'Sesuai (sampel)';
   const golBtn = (g) => `<button type="button" class="pkchip${PK.gol.has(g) ? ' on' : ''}" data-gol="${g}" aria-pressed="${PK.gol.has(g)}">${dot(golCol(g))}${g === 'Sesuai' ? sesLbl : g}<small>${num(golN[g] || 0)}</small></button>`;
+  const layanBtn = (x) => `<button type="button" class="pkchip${PK.rlay[x] ? ' on' : ''}" data-rlay="${x}" aria-pressed="${PK.rlay[x]}">${x === 'pas' ? dia('#5F6879') : dot('#5F6879', true)}${LAYN[x]}</button>`;
   const katBtn = (kk) => `<button type="button" class="pkchip${PK.rkat[kk] ? ' on' : ''}" data-rkat="${kk}" aria-pressed="${PK.rkat[kk]}">${dot(RISK_C[kk], true)}${kk}</button>`;
   const bar = `<div class="pkbar">
     <form id="pkf" class="pksearch" role="search" aria-label="Cari pelanggan">
@@ -125,6 +144,7 @@ export async function cakupan(ctx) {
         ${layBtn('grid', 'Grid sel', `<i class="sw" style="background:linear-gradient(90deg,${RAMP[1]},${RAMP[4]})"></i>`)}
         ${layBtn('periksa', 'Pemeriksaan', `<i class="sw r" style="background:${C.s2}"></i>`)}
         ${layBtn('risiko', 'Calon TO', `<i class="sw r" style="background:${RISK_C.Tinggi};box-shadow:0 0 0 2px #0E1726"></i>`)}
+        ${layBtn('pola', 'Pola TO tim', `<i class="sw r" style="background:#fff;box-shadow:0 0 0 2px ${POLA_C}"></i>`)}
       </div>
       <div class="pkgrp"><span class="lab">KLIK DI PETA</span><div class="seg">
         ${segBtn('klik', 'sel', 'Pilih sel', PK.klik === 'sel')}${segBtn('klik', 'cari', 'Cari sekitar titik', PK.klik === 'cari')}</div></div>
@@ -133,7 +153,7 @@ export async function cakupan(ctx) {
     <div class="pkopts pkopts2">
       <div class="pkgrp"><span class="lab">PEMERIKSAAN</span>${GOLS.map(golBtn).join('')}
         <button type="button" class="pklink" id="pkgolall">Semua temuan</button><button type="button" class="pklink" id="pkgolnone">Kosongkan</button></div>
-      <div class="pkgrp"><span class="lab">CALON TO</span>${katBtn('Tinggi')}${katBtn('Sedang')}</div>
+      <div class="pkgrp"><span class="lab">CALON TO</span>${layanBtn('pas')}${layanBtn('pra')}${katBtn('Tinggi')}${katBtn('Sedang')}</div>
     </div></div>`;
 
   const kecT = `<section class="card" id="pkkec"><div><h2>Cakupan per kecamatan</h2><p class="sub">Klik baris untuk memusatkan peta ke kecamatan tersebut.</p></div>${table([{ h: 'Kecamatan', k: 'k', f: (v) => (v ? esc(title(v)) : '<i style="color:var(--muted)">(kosong di DIL)</i>') }, { h: 'Pelanggan aktif', k: 'pop', r: 1, f: num }, { h: 'Diperiksa', k: 'ins', r: 1, f: num },
@@ -191,7 +211,7 @@ export async function cakupan(ctx) {
   let hitAt = 0; // penanda klik pada objek agar klik peta tidak ikut terpicu
   const hit = () => { hitAt = Date.now(); };
 
-  const gridL = L().featureGroup(), perL = L().featureGroup(), riskL = L().featureGroup(), cellL = L().featureGroup(), srchL = L().featureGroup();
+  const gridL = L().featureGroup(), perL = L().featureGroup(), riskL = L().featureGroup(), cellL = L().featureGroup(), srchL = L().featureGroup(), polaL = L().featureGroup();
   const daysSince = (iso) => Math.max(0, Math.round((new Date(ctx.f.to) - new Date(iso)) / 864e5));
   const lastTxt = (c) => (!c.last ? `Belum pernah diperiksa sejak ${sinceTxt()}` : `Terakhir diperiksa ${tglPendek(c.last)} (${num(daysSince(c.last))} hari)`);
   // Poin prioritas sel: risiko tinggi ×3, sedang ×1, lama / belum pernah diperiksa, populasi besar
@@ -293,16 +313,18 @@ export async function cakupan(ctx) {
   function drawRiskPts() {
     riskL.clearLayers();
     for (const p of riskPts || []) {
-      if (!PK.rkat[p.kat]) continue;
-      L().circleMarker([p.lat, p.lon], { radius: p.kat === 'Tinggi' ? 7.5 : 6, color: '#0E1726', weight: 2, fillColor: RISK_C[p.kat], fillOpacity: 1 })
-        .bindTooltip(`IDPEL ${esc(p.idpel)} · skor ${num(p.skor)} (${p.kat})`, { className: 'pktip' })
-        .on('click', () => { hit(); selectRisk(p); }).addTo(riskL);
+      if (!PK.rkat[p.kat] || !PK.rlay[p.lay]) continue;
+      const tip = `${LAYN[p.lay]} · IDPEL ${esc(p.idpel)} · skor ${num(p.skor)} (${p.kat})`;
+      const mk = p.lay === 'pas'
+        ? L().marker([p.lat, p.lon], { icon: L().divIcon({ className: 'pkdiaw', html: `<i class="pkdia" style="background:${RISK_C[p.kat]};width:${p.kat === 'Tinggi' ? 12 : 10}px;height:${p.kat === 'Tinggi' ? 12 : 10}px"></i>`, iconSize: [18, 18] }), keyboard: false })
+        : L().circleMarker([p.lat, p.lon], { radius: p.kat === 'Tinggi' ? 7.5 : 6, color: '#0E1726', weight: 2, fillColor: RISK_C[p.kat], fillOpacity: 1 });
+      mk.bindTooltip(tip, { className: 'pktip' }).on('click', () => { hit(); selectRisk(p); }).addTo(riskL);
     }
     renderLegend();
   }
   let riskT = null;
   function drawRisk() {
-    if (!PK.lay.risiko) { riskL.clearLayers(); return; }
+    if (!PK.lay.risiko || (!PK.rlay.pas && !PK.rlay.pra) || (!PK.rkat.Tinggi && !PK.rkat.Sedang)) { riskL.clearLayers(); renderLegend(); return; }
     if (m.getZoom() < Z_PT) { drawClusters(); return; }
     const b = m.getBounds();
     if (riskPts && riskBox && riskBox.contains(b)) { drawRiskPts(); return; }
@@ -312,23 +334,47 @@ export async function cakupan(ctx) {
       busy(true, 'Memuat calon TO…');
       let r;
       try { r = await ctx.rpc('f_risiko_titik', { p_from: ctx.f.from, p_to: ctx.f.to, p_kec: ctx.f.kec || null, p_layanan: ctx.f.layanan || null,
-        p_s: bb.getSouth(), p_w: bb.getWest(), p_n: bb.getNorth(), p_e: bb.getEast(), p_limit: 1500 }); }
+        p_s: bb.getSouth(), p_w: bb.getWest(), p_n: bb.getNorth(), p_e: bb.getEast(), p_limit: 1500,
+        p_lay: ['pas', 'pra'].filter((x) => PK.rlay[x]), p_min: PK.rkat.Sedang ? 35 : 60 }); }
       catch (e) { busy(false); return; }
       busy(false);
       if (!live() || seq !== riskSeq || m.getZoom() < Z_PT) return;
       riskBox = bb;
-      riskPts = r.pts.map((p) => ({ lat: +p[0], lon: +p[1], idpel: p[2], skor: p[3], kat: katOf(p[3]) }));
+      riskPts = r.pts.map((p) => ({ lat: +p[0], lon: +p[1], idpel: p[2], skor: p[3], kat: katOf(p[3]), lay: p[4] || 'pas' }));
       riskInfo = r.n > riskPts.length ? `${num(riskPts.length)} skor tertinggi dari ${num(r.n)} di area ini — perbesar untuk melihat semua` : '';
       drawRiskPts();
     }, 250);
   }
 
+  // v1.12: lapisan anggota Pola TO tim (cincin ungu); klik = rincian calon TO pelanggan itu
+  function drawPola() {
+    polaL.clearLayers();
+    if (!PK.lay.pola) { renderLegend(); return; }
+    if (!polaD) {
+      if (!polaLoad) {
+        busy(true, 'Memuat Pola TO tim…');
+        polaLoad = ctx.rpc('f_peta_pola', {}).then((r) => { polaD = r; }).catch(() => { polaD = { pola: [], pts: [] }; })
+          .finally(() => { busy(false); polaLoad = null; if (live()) drawPola(); });
+      }
+      return;
+    }
+    const nm = new Map(polaD.pola.map((x) => [x.id, x.nama]));
+    for (const q of polaD.pts) {
+      const [la, lo, idpel, pid] = q;
+      L().circleMarker([+la, +lo], { radius: 9, color: POLA_C, weight: 2, dashArray: '3 2', fill: false })
+        .bindTooltip(`Pola TO tim: ${esc(nm.get(pid) || '-')} · IDPEL ${esc(idpel)}`, { className: 'pktip' })
+        .on('click', () => { hit(); selectRisk({ lat: +la, lon: +lo, idpel, skor: null, kat: null }); }).addTo(polaL);
+    }
+    renderLegend();
+  }
+
   const applyLayers = () => {
-    for (const l of [gridL, perL, riskL, cellL, srchL]) m.removeLayer(l);
+    for (const l of [gridL, perL, riskL, polaL, cellL, srchL]) m.removeLayer(l);
     if (PK.lay.grid) gridL.addTo(m);
     cellL.addTo(m);
     if (PK.lay.periksa) perL.addTo(m);
     if (PK.lay.risiko) riskL.addTo(m);
+    if (PK.lay.pola) polaL.addTo(m);
     srchL.addTo(m);
     restyle(); renderLegend();
   };
@@ -344,7 +390,8 @@ export async function cakupan(ctx) {
       else rows.push(`<div class="pklg"><b>Cakupan sel</b><span><i class="sq" style="background:${ZERO_FILL};outline:1px solid ${ZERO_LINE}"></i>Belum tersentuh</span>${COV_LBL.map((l, i) => `<span><i class="sq" style="background:${RAMP[i]}"></i>${l}</span>`).join('')}</div>`);
     }
     if (PK.lay.periksa && PK.gol.size) rows.push(`<div class="pklg"><b>Pemeriksaan</b>${GOLS.filter((g) => PK.gol.has(g)).map((g) => `<span>${dot(golCol(g))}${g === 'Sesuai' ? sesLbl : g}</span>`).join('')}</div>`);
-    if (PK.lay.risiko) rows.push(`<div class="pklg"><b>Calon TO</b>${PK.rkat.Tinggi ? `<span>${dot(RISK_C.Tinggi, true)}Tinggi</span>` : ''}${PK.rkat.Sedang ? `<span>${dot(RISK_C.Sedang, true)}Sedang</span>` : ''}<span style="color:var(--muted)">${m.getZoom() < Z_PT ? 'angka = jumlah calon; perbesar untuk titik' : esc(riskInfo)}</span></div>`);
+    if (PK.lay.risiko) rows.push(`<div class="pklg"><b>Calon TO</b>${PK.rlay.pas ? `<span>${dia(RISK_C.Tinggi)}Pascabayar</span>` : ''}${PK.rlay.pra ? `<span>${dot(RISK_C.Tinggi, true)}Prabayar</span>` : ''}${PK.rkat.Tinggi ? `<span>${dot(RISK_C.Tinggi)}Tinggi ≥60</span>` : ''}${PK.rkat.Sedang ? `<span>${dot(RISK_C.Sedang)}Sedang 35–59</span>` : ''}${!PK.rlay.pas && !PK.rlay.pra ? '<span style="color:var(--muted)">pilih Pascabayar / Prabayar</span>' : `<span style="color:var(--muted)">${m.getZoom() < Z_PT ? 'angka = jumlah calon; perbesar untuk titik' : esc(riskInfo)}</span>`}</div>`);
+    if (PK.lay.pola) rows.push(`<div class="pklg"><b>Pola TO tim</b><span><i class="dot" style="background:#fff;box-shadow:0 0 0 2px ${POLA_C};border-radius:50%"></i>anggota pola tersimpan</span>${polaD ? `<span style="color:var(--muted)">${num(polaD.pts.length)} pelanggan · ${num(polaD.pola.length)} pola</span>` : ''}</div>`);
     if (PK.det || PK.pt) rows.push(`<div class="pklg"><b>Pelanggan</b><span>${dot(C.gray)}Belum diperiksa</span><span>${dot(C.s1)}Diperiksa, sesuai</span><span>${dot(C.s2)}Temuan</span>${PK.pt ? `<span>${dot(NON_DIL)}Non-DIL (P4)</span>` : ''}</div>`);
     if (PK.legOpen === null) PK.legOpen = window.innerWidth >= 1500; // layar laptop: legenda terlipat agar peta lega
     legEl.innerHTML = `<button type="button" class="pklegbtn" id="pklegt" aria-expanded="${PK.legOpen}">Legenda <span aria-hidden="true">${PK.legOpen ? '▾' : '▸'}</span></button>${PK.legOpen ? rows.join('') : ''}`;
@@ -384,6 +431,7 @@ export async function cakupan(ctx) {
         <li>Ukuran sel <b>otomatis</b> mengecil saat diperbesar (500 → 250 → 100 m), atau pilih sendiri di kotak <b>SEL</b> pojok kanan atas peta.</li>
         <li><b>WARNA "Belum pernah diperiksa"</b> menandai area yang sama sekali belum disentuh sejak ${sinceTxt()}.</li>
         <li>Pilih golongan di baris <b>PEMERIKSAAN</b>: hanya yang dipilih yang tampil di peta.</li>
+        <li><b>Calon TO</b> memakai skor menu Calon TO. Bawaan hanya <b>pascabayar skor Tinggi</b> (wajik); nyalakan <b>Prabayar</b> (bulat) atau <b>Sedang</b> di baris CALON TO bila perlu.</li>
         <li><b>Cari</b> IDPEL, nama, atau alamat di bilah atas untuk melihat pelanggan dalam radius ${PK.rad} m. Zoom: tombol +/− atau <b>Ctrl + roda mouse</b>.</li></ul>
       <div><div class="lbl" style="margin-bottom:6px">SEL PRIORITAS DISISIR · ${LVL[G.k]}</div>
       <div class="pksub" style="margin-bottom:8px">Poin = risiko tinggi ×3 + sedang ×1 + belum diperiksa ≥180 hari / belum pernah (+2) atau 90–179 hari (+1) + ≥${num(bigPop())} pelanggan (+1).</div>
@@ -396,10 +444,10 @@ export async function cakupan(ctx) {
   function cellPanel() {
     const c = PK.cell.c;
     const det = PK.det;
-    const rt = det ? det.risk.t : c.rt, rs = det ? det.risk.s : c.rs;
+    const [rt, rs] = det ? efekRisk(det.risk) : [c.rt, c.rs];
     let body = '<div class="loading" style="padding:16px"><span class="spin"></span>Memuat pelanggan & pemeriksaan di sel ini…</div>';
     if (det) {
-      const top = det.pts.filter((q) => q[10] >= 35).sort((a, b) => b[10] - a[10]);
+      const top = det.pts.filter((q) => q[10] >= 35 && PK.rlay[q[12] || 'pas']).sort((a, b) => b[10] - a[10]);
       const belum = det.n_belum12 ?? det.pts.filter((q) => !q[9]).length;
       const per = det.periksa;
       const perN = {}; for (const q of per) perN[q[3]] = (perN[q[3]] || 0) + 1;
@@ -412,8 +460,8 @@ export async function cakupan(ctx) {
           ${per.length > 300 ? `<div class="pksub">+${num(per.length - 300)} lainnya ada di file ekspor.</div>` : ''}`
           : '<div class="pksub">Belum ada pemeriksaan di sel ini pada periode terpilih.</div>'}</div>
         <div><div class="lbl" style="margin-bottom:8px">CALON TO DI SEL INI</div>
-        ${top.length ? `<div class="pklist">${top.slice(0, 15).map((q) => `<button type="button" class="pkrow" data-go="${q[6]},${q[7]}" data-id="${esc(q[0])}"><span class="pkrm"><b>${esc(title(q[1] || '-'))}</b><small class="mono">${esc(q[0])} · ${esc(q[2] || '')}/${num(q[3])} VA · ${esc(q[5] || '-')}</small></span><span class="pkrr">${skorBadge(q[10])}</span></button>`).join('')}</div>${top.length > 15 ? `<div class="pksub">+${num(top.length - 15)} lainnya ada di file ekspor.</div>` : ''}`
-          : `<div class="pksub">Tidak ada pelanggan berisiko tinggi/sedang yang belum diperiksa 90 hari terakhir.</div>`}</div>`;
+        ${top.length ? `<div class="pklist">${top.slice(0, 15).map((q) => `<button type="button" class="pkrow" data-go="${q[6]},${q[7]}" data-id="${esc(q[0])}"><span class="pkrm"><b>${esc(title(q[1] || '-'))}</b><small class="mono">${esc(q[0])} · ${LAYN[q[12]] || ''} · ${esc(q[2] || '')}/${num(q[3])} VA · ${esc(q[5] || '-')}</small></span><span class="pkrr">${skorBadge(q[10])}</span></button>`).join('')}</div>${top.length > 15 ? `<div class="pksub">+${num(top.length - 15)} lainnya ada di file ekspor.</div>` : ''}`
+          : `<div class="pksub">Tidak ada calon TO ${['pas', 'pra'].filter((x) => PK.rlay[x]).map((x) => LAYN[x].toLowerCase()).join('/') || ''} (skor ≥35) yang belum diperiksa 90 hari terakhir.${!PK.rlay.pra ? ' Prabayar sedang dimatikan di baris CALON TO.' : ''}</div>`}</div>`;
     }
     return head(`SEL GRID ${LVL[c.k]}`, esc(title(c.kel || '-')), `Kec. ${esc(title(c.kec || '-'))}${c.gardu ? ` · Gardu dominan ${esc(c.gardu)}` : ''}<br>${lastTxt(c)}`,
       c.ins ? `<span class="chip info">Cakupan ${pct(c.cov, 2)}</span>` : '<span class="chip warn">Belum tersentuh periode ini</span>') +
@@ -435,12 +483,18 @@ export async function cakupan(ctx) {
         <button type="button" class="btn pri" id="pknear">${icon(IC.search, 16, '#fff')}Pelanggan dalam ${PK.rad} m</button></div>
         <div class="pksub">Detail lengkap pemeriksaan ada di halaman <a href="#/detail">Detail Temuan</a>.</div>`;
     }
-    return head('CALON TO', p.loading ? 'Memuat…' : esc(title(p.nama || '-')), `<span class="mono">IDPEL ${esc(p.idpel)}</span>`, chipKat(p.kat) + ' ' + skorBadge(p.skor)) +
+    const kat = katOf(p.skor), ly = p.lay || (p.layanan === 'PRABAYAR' ? 'pra' : 'pas');
+    const tnd = p.row ? (ly === 'pra' ? tandaPra(p.row) : tandaPaska(p.row)) : '';
+    const pola = (p.pola || []).length ? `<div class="pksub">Pola TO tim: ${p.pola.map((x) => `<b>${esc(x.nama)}</b>${x.mirip ? ` (mirip ${num(x.mirip)}%)` : ''}`).join(', ')}</div>` : '';
+    const prof = `#/${ly === 'pra' ? 'prabayar' : 'pascabayar'}?id=${encodeURIComponent(p.idpel)}`;
+    return head(`CALON TO · ${LAYN[ly].toUpperCase()}`, p.loading ? 'Memuat…' : esc(title(p.nama || '-')), `<span class="mono">IDPEL ${esc(p.idpel)}</span>`, (kat ? chipKat(kat) + ' ' : '') + skorBadge(p.skor)) +
       `<div class="pktx">${esc(p.alamat || (p.loading ? '' : '-'))}</div>
-      <div class="pkkv">${stat('TARIF / DAYA', `${esc(p.tarif || '-')} / ${num(p.daya)}`)}${stat('LAYANAN', esc(title(p.layanan || '-')))}${stat('GARDU', esc(p.gardu || '-'))}${stat('SKOR', num(p.skor), RISK_C[p.kat])}</div>
-      <div class="pkbtns"><a class="btn" href="${gmaps(p.lat, p.lon)}" target="_blank" rel="noopener">${icon(IC.ext, 16)}Google Maps</a>
-      <button type="button" class="btn pri" id="pknear">${icon(IC.search, 16, '#fff')}Pelanggan dalam ${PK.rad} m</button></div>
-      <div class="pksub">Pelanggan yang diperiksa dalam 90 hari terakhir tidak masuk daftar. Rincian sinyal skor ada di halaman <a href="#/risiko">Profil Risiko</a>.</div>`;
+      ${tnd ? `<div><div class="lbl" style="margin-bottom:4px">TANDA</div><div class="pkwhy" style="margin:0">${tnd}</div></div>` : ''}${pola}
+      <div class="pkkv">${stat('TARIF / DAYA', `${esc(p.tarif || '-')} / ${num(p.daya)}`)}${stat('LAYANAN', esc(title(p.layanan || '-')))}${stat('GARDU', esc(p.gardu || '-'))}${stat('SKOR', p.skor === null || p.skor === undefined ? '–' : num(p.skor), RISK_C[kat] || '')}</div>
+      <div class="pkbtns"><a class="btn pri" href="${prof}">${icon(IC.user || IC.search, 16, '#fff')}Buka profil ${LAYN[ly].toLowerCase()}</a>
+      <a class="btn" href="${gmaps(p.lat, p.lon)}" target="_blank" rel="noopener">${icon(IC.ext, 16)}Google Maps</a>
+      <button type="button" class="btn" id="pknear">${icon(IC.search, 16)}Pelanggan dalam ${PK.rad} m</button></div>
+      <div class="pksub">Skor dari menu Calon TO ${LAYN[ly].toLowerCase()}. Pelanggan yang diperiksa dalam 90 hari terakhir tidak tampil sebagai calon.</div>`;
   }
 
   // hasil cari + pelanggan terdekat
@@ -512,10 +566,11 @@ export async function cakupan(ctx) {
     try { det = await ctx.rpc('f_cell2', { p_i: c.i, p_j: c.j, p_k: c.k, p_from: ctx.f.from, p_to: ctx.f.to }); }
     catch (e) { if (live()) panel.querySelector('.loading')?.replaceWith(Object.assign(document.createElement('div'), { className: 'err', textContent: e.message })); return; }
     if (!live() || !PK.cell || PK.cell.c !== c) return;
-    PK.det = det; c.rt = det.risk.t; c.rs = det.risk.s;
+    PK.det = det; c.rtA = det.risk.t; c.rsA = det.risk.s; c.rtP = det.risk.tp || 0; c.rsP = det.risk.sp || 0; terapLay([c], []);
     for (const q of det.pts) {
-      const [idpel, nama, tarif, daya, lay, gardu, lat, lon, g, last, skor] = q;
+      const [idpel, nama, tarif, daya, lay, gardu, lat, lon, g, last, skor0, , ly] = q;
       if (!lat || !lon) continue;
+      const skor = PK.rlay[ly || 'pas'] ? skor0 : null; // skor layanan yang dimatikan tidak diwarnai
       const kat = katOf(skor);
       const col = g ? (g.split(',').some((x) => x !== 'Sesuai') ? C.s2 : C.s1) : last ? C.s1 : C.gray;
       L().circleMarker([lat, lon], kat ? { radius: 5.5, color: '#0E1726', weight: 1.6, fillColor: RISK_C[kat], fillOpacity: 1 } : { radius: 3.5, color: '#fff', weight: 0.6, fillColor: col, fillOpacity: 0.9 })
@@ -608,7 +663,7 @@ export async function cakupan(ctx) {
   box.querySelectorAll('[data-lay]').forEach((b) => b.onclick = () => {
     const kk = b.dataset.lay; PK.lay[kk] = !PK.lay[kk];
     b.classList.toggle('on', PK.lay[kk]); b.setAttribute('aria-pressed', PK.lay[kk]);
-    applyLayers(); if (kk === 'risiko') drawRisk();
+    applyLayers(); if (kk === 'risiko') drawRisk(); if (kk === 'pola') drawPola();
   });
   box.querySelectorAll('[data-klik]').forEach((b) => b.onclick = () => {
     PK.klik = b.dataset.klik;
@@ -634,10 +689,17 @@ export async function cakupan(ctx) {
   box.querySelectorAll('[data-gol]').forEach((b) => b.onclick = () => { const g = b.dataset.gol; if (PK.gol.has(g)) PK.gol.delete(g); else PK.gol.add(g); syncGol(); });
   box.querySelector('#pkgolall').onclick = () => { PK.gol = new Set(GOL_ORDER); syncGol(); };
   box.querySelector('#pkgolnone').onclick = () => { PK.gol = new Set(); syncGol(); };
+  box.querySelectorAll('[data-rlay]').forEach((b) => b.onclick = () => {
+    const x = b.dataset.rlay; PK.rlay[x] = !PK.rlay[x];
+    b.classList.toggle('on', PK.rlay[x]); b.setAttribute('aria-pressed', PK.rlay[x]);
+    terapLay(G.cells, G.risk); riskPts = null; riskBox = null;
+    if (!PK.lay.risiko) { PK.lay.risiko = true; const rb = box.querySelector('[data-lay="risiko"]'); rb.classList.add('on'); rb.setAttribute('aria-pressed', true); applyLayers(); }
+    drawRisk(); refreshKpi(); renderLegend(); if (PK.panel === 'intro' || PK.panel === 'cell') renderPanel();
+  });
   box.querySelectorAll('[data-rkat]').forEach((b) => b.onclick = () => {
     const kk = b.dataset.rkat; PK.rkat[kk] = !PK.rkat[kk];
     b.classList.toggle('on', PK.rkat[kk]); b.setAttribute('aria-pressed', PK.rkat[kk]);
-    drawRisk(); renderLegend();
+    riskPts = null; riskBox = null; drawRisk(); renderLegend();
   });
   box.querySelector('#pkfit').onclick = fitArea;
   const zoomTo = (pred) => {
@@ -652,7 +714,7 @@ export async function cakupan(ctx) {
   box.querySelector('#pkper').onclick = () => window.scrollTo({ top: 0, behavior: 'smooth' });
 
   // ---------- keadaan awal ----------
-  drawGrid(); drawPeriksa(); applyLayers(); drawRisk();
+  drawGrid(); drawPeriksa(); applyLayers(); drawRisk(); drawPola();
   ensureLevel(); // bila zoom awal ternyata butuh ukuran sel lain
   if (!PK.entered) {
     PK.entered = true;
