@@ -13,7 +13,6 @@ const NAV = [
   ['ringkasan', 'Ringkasan Eksekutif', IC.sum, 'Gambaran cepat untuk SPV hingga Manager: volume, hasil, dan nilai pemeriksaan pada periode terpilih.'],
   ['temuan', 'Analisis Temuan', IC.bars, 'Jenis pelanggaran, nilai TS, dan profil pelanggan yang paling sering terkena temuan.'],
   ['cakupan', 'Peta Kerja', IC.map, 'Satu peta untuk menyusun sasaran lapangan: area yang belum disisir, titik temuan, calon TO berisiko, dan pelanggan di sekitar satu lokasi.'],
-  ['risiko', 'Profil Risiko & Calon TO', IC.risk, 'Gabungan pemakaian (DPM, OLAP prabayar), DIL, dan hasil pemeriksaan untuk menyusun Target Operasi.'],
   ['prabayar', 'Prabayar: Pola & Profil', IC.meter, 'Khusus pelanggan prabayar: pola temuan dari Clear Tamper dan pembelian token, calon TO prabayar, serta profil per pelanggan.'],
   ['pascabayar', 'Pascabayar: Pola & Profil', IC.bill, 'Khusus pelanggan pascabayar: pola temuan dari pemakaian kWh, jam nyala, dan kode baca DPM, calon TO pascabayar, serta profil per pelanggan.'],
   ['data', 'Kelola & Unggah Data', IC.upload, 'Unggah pembaruan data dari mana saja. File divalidasi di browser lalu disimpan ke database bersama.'],
@@ -181,7 +180,8 @@ function pasangBanner() {
 }
 window.addEventListener('p2tl-ruang', (e) => { S.ruang = e.detail; pasangBanner(); });
 async function route() {
-  const k = (location.hash.replace(/^#\/?/, '').split('?')[0]) || 'ringkasan';
+  const k0 = (location.hash.replace(/^#\/?/, '').split('?')[0]) || 'ringkasan';
+  const k = k0 === 'risiko' ? 'cakupan' : k0; // v1.13: menu Profil Risiko dihapus, tautan lama dibuka di Peta Kerja
   const nav = NAV.find((n) => n[0] === k) || NAV[0];
   document.querySelectorAll('#nav a').forEach((a) => a.classList.toggle('on', a.dataset.k === nav[0]));
   document.getElementById('nav').classList.remove('open');

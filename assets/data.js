@@ -9,10 +9,9 @@ const fmtSize = (b) => (b >= 1073741824 ? num(b / 1073741824, 2) + ' GB' : b >= 
 const jobs = [];
 let DPM_N = new Map(); // v1.11a: jumlah pelanggan DPM per bulan (untuk layar periksa OLAP pascabayar)
 const BLN = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
-// Antrean penerapan: file diterapkan satu per satu; skor risiko dihitung sekali setelah antrean kosong
+// Antrean penerapan: file diterapkan satu per satu; pola & calon dihitung sekali setelah antrean kosong
 const antre = [];
 let antreJalan = false;
-let skorState = null; // null | 'hitung' | 'ok' | pesan galat
 let paskaState = null;
 let praState = null; // v1.11a: pola & calon prabayar dihitung halaman setelah unggah // pola & calon pascabayar (v1.10a): null | 'hitung' | 'ok' | pesan galat
 
@@ -78,11 +77,6 @@ async function ruangCard(ctx, isAdmin) {
       try {
         const n = await ctx.rpc('f_hapus_tahun', { p_dataset: k, p_tahun: y }, { cache: false });
         let t = `${num(n)} baris ${RT[k]} ${y} dihapus.`; m.textContent = t;
-        if (k === 'pra' || k === 'paska') {
-          m.textContent = `${t} Menghitung ulang skor risiko…`;
-          try { await ctx.rpc('f_hitung_skor', {}, { cache: false }); t += ' Skor risiko diperbarui.'; } catch (e2) { t += ` Skor risiko gagal dihitung: ${e2.message}`; }
-          m.textContent = t;
-        }
         if (['pemeriksaan', 'pra', 'ct'].includes(k)) {
           const awal = t;
           try { await hitungPra(ctx, (s2) => { m.textContent = `${awal} ${s2}`; }); t = `${awal} Pola & calon prabayar diperbarui.`; } catch (e4) { t = `${awal} Pola & calon prabayar gagal dihitung: ${e4.message}`; }
@@ -203,11 +197,6 @@ export async function dataPage(ctx) {
       try {
         const n = await ctx.rpc('f_hapus_data', { p_dataset: dsv, p_blth: b === 'semua' ? null : Number(b) }, { cache: false });
         m.textContent = `${num(n)} baris dihapus.`;
-        if (dsv === 'paska' || dsv === 'pra' || dsv === 'dil') {
-          m.textContent += ' Menghitung ulang skor risiko (±20 detik)…';
-          try { await ctx.rpc('f_hitung_skor', {}, { cache: false }); m.textContent = `${num(n)} baris dihapus. Skor risiko diperbarui.`; }
-          catch (er2) { m.textContent = `${num(n)} baris dihapus. Skor risiko gagal dihitung: ${er2.message}`; }
-        }
         if (['pemeriksaan', 'pra', 'ct', 'dil'].includes(dsv)) {
           const awal = m.textContent;
           try { await hitungPra(ctx, (t) => { m.textContent = `${awal} ${t}`; }); m.textContent = `${awal} Pola & calon prabayar diperbarui.`; }
@@ -273,7 +262,7 @@ function mulaiWorker(ctx, job) {
     const m = e.data;
     if (m.type === 'progress') { job.phase = m.phase; job.done = m.done; job.total = m.total; updateJob(job); return; }
     if (m.type === 'parsed') { job.state = 'review'; job.info = m; }
-    if (m.type === 'applied') { job.state = 'done'; job.sent = m.sent; job.bytes = m.bytes; job.needSkor = m.needSkor; job.needPaska = m.needPaska; job.needPra = m.needPra; job.hasil = m.hasil || []; job.w.terminate(); if (job.selesai) job.selesai(); }
+    if (m.type === 'applied') { job.state = 'done'; job.sent = m.sent; job.bytes = m.bytes; job.needPaska = m.needPaska; job.needPra = m.needPra; job.hasil = m.hasil || []; job.w.terminate(); if (job.selesai) job.selesai(); }
     if (m.type === 'error') { job.state = 'error'; job.err = m.message; job.w.terminate(); if (job.selesai) job.selesai(); }
     renderJobs(ctx);
   };
@@ -284,11 +273,11 @@ function mulaiWorker(ctx, job) {
 
 const PH = { periksa: 'Memeriksa struktur file', baca: 'Membaca baris', kirim: 'Mengirim ke database', gabung: 'Menggabungkan ke data tahunan', antri: 'Menyiapkan' };
 
-// Jalankan antrean penerapan satu per satu, lalu hitung skor risiko sekali
+// Jalankan antrean penerapan satu per satu, lalu hitung pola & calon sekali
 async function jalankanAntre(ctx) {
   if (antreJalan) return;
   antreJalan = true;
-  let perluSkor = false, perluPaska = false, perluPra = false;
+  let perluPaska = false, perluPra = false;
   try {
     while (antre.length) {
       const j = antre.shift();
@@ -299,15 +288,9 @@ async function jalankanAntre(ctx) {
         j.selesai = ok;
         j.w.postMessage({ cmd: 'apply', cfg: { url: ctx.CONFIG.url, apikey: ctx.CONFIG.key, token: data.session.access_token, filename: j.file.name, snapshot: j.snapshot } });
       });
-      if (j.state === 'done' && j.needSkor) perluSkor = true;
       if (j.state === 'done' && j.needPaska) perluPaska = true;
       if (j.state === 'done' && j.needPra) perluPra = true;
       renderJobs(ctx);
-    }
-    if (perluSkor) {
-      skorState = 'hitung'; renderJobs(ctx);
-      try { await ctx.rpc('f_hitung_skor', {}, { cache: false }); skorState = 'ok'; }
-      catch (e) { skorState = e.message || String(e); }
     }
     if (perluPra) {
       praState = 'hitung'; renderJobs(ctx);
@@ -347,16 +330,13 @@ function renderJobs(ctx) {
     if (j.state === 'error') return `<div class="job" data-job="${j.id}">${head}<span class="chip crit">Gagal</span></div><div class="err">${esc(j.err)}</div><div><button class="btn sm" type="button" data-dismiss>Tutup</button></div></div>`;
     if (j.state === 'done') {
       const bl = (j.hasil || []).map((x) => (j.info.ds === 'paska_olap' ? `${blthLabel(x.blth)}: <b>${num(x.n)}</b> pelanggan diisi dari OLAP${x.n_dpm ? ` (DPM bulan ini ${num(x.n_dpm)} pelanggan, tidak diubah)` : ''}` : `${blthLabel(x.blth)}: <b>${num(x.n)}</b> pelanggan${x.n_prev ? ` (bulan sebelumnya ${num(x.n_prev)}${x.n_baru !== null && x.n_baru !== undefined ? `; ${num(x.n_baru)} baru, ${num(x.n_hilang)} tidak ada lagi` : ''})` : ''}${x.n_prev && (x.n - x.n_prev) / x.n_prev < -0.05 ? ' <span class="chip warn">turun &gt;5%, periksa kelengkapan file</span>' : ''}`)).join('<br>');
-      const sk = !j.needSkor ? '' : skorState === 'hitung' ? '<br><span class="spin" style="width:11px;height:11px;border-width:2px;margin:0 4px -1px 0;display:inline-block"></span>Menghitung ulang skor risiko…'
-        : skorState === 'ok' ? '<br>Skor risiko sudah diperbarui.' : antreJalan ? '<br>Skor risiko dihitung setelah antrean selesai.'
-        : skorState ? `<br><span class="err">Skor risiko belum terhitung (${esc(skorState)}). Buka halaman Profil Risiko lalu klik "Hitung ulang skor".</span>` : '';
       const pk = !j.needPaska ? '' : paskaState === 'hitung' ? '<br><span class="spin" style="width:11px;height:11px;border-width:2px;margin:0 4px -1px 0;display:inline-block"></span>Menghitung ulang pola & calon pascabayar…'
         : paskaState === 'ok' ? '<br>Pola & calon pascabayar sudah diperbarui.' : antreJalan ? '<br>Pola & calon pascabayar dihitung setelah antrean selesai.'
         : paskaState ? `<br><span class="err">Pola & calon pascabayar belum terhitung (${esc(paskaState)}). Buka halaman Pascabayar lalu klik "Hitung ulang".</span>` : '';
       const pr = !j.needPra ? '' : praState === 'hitung' ? '<br><span class="spin" style="width:11px;height:11px;border-width:2px;margin:0 4px -1px 0;display:inline-block"></span>Menghitung ulang pola & calon prabayar…'
         : praState === 'ok' ? '<br>Pola & calon prabayar sudah diperbarui.' : antreJalan ? '<br>Pola & calon prabayar dihitung setelah antrean selesai.'
         : praState ? `<br><span class="err">Pola & calon prabayar belum terhitung (${esc(praState)}). Buka Prabayar › Pola temuan lalu klik "Hitung ulang".</span>` : '';
-      return `<div class="job" data-job="${j.id}">${head}<span class="chip good">${icon(IC.check, 13)}Tersimpan</span></div><div class="sub" style="margin:0">${num(j.sent)} baris ${esc(DATASETS[j.info.ds].label)} tersimpan${j.bytes ? ` (data terkirim ${fmtSize(j.bytes)})` : ''}.${bl ? `<br>${bl}` : ''}${sk}${pr}${pk}</div><div><button class="btn sm" type="button" data-dismiss>Tutup</button></div></div>`;
+      return `<div class="job" data-job="${j.id}">${head}<span class="chip good">${icon(IC.check, 13)}Tersimpan</span></div><div class="sub" style="margin:0">${num(j.sent)} baris ${esc(DATASETS[j.info.ds].label)} tersimpan${j.bytes ? ` (data terkirim ${fmtSize(j.bytes)})` : ''}.${bl ? `<br>${bl}` : ''}${pr}${pk}</div><div><button class="btn sm" type="button" data-dismiss>Tutup</button></div></div>`;
     }
     if (j.state === 'cancelled') return `<div class="job" data-job="${j.id}">${head}<span class="chip">Dibatalkan</span></div><div><button class="btn sm" type="button" data-dismiss>Tutup</button></div></div>`;
     // review
@@ -399,7 +379,7 @@ function renderJobs(ctx) {
     if (ap) ap.onclick = () => {
       const snapEl = el.querySelector(`#snap-${j.id}`);
       j.snapshot = snapEl ? snapEl.value : null;
-      j.state = 'queued'; antre.push(j); skorState = null; paskaState = null; renderJobs(ctx);
+      j.state = 'queued'; antre.push(j); paskaState = null; renderJobs(ctx);
       jalankanAntre(ctx);
     };
     const ds = el.querySelector('[data-dismiss]');

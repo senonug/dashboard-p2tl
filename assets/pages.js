@@ -125,7 +125,7 @@ async function ringkasan(ctx) {
     if (perCase.gol !== top.gol) ins.push(`Nilai per pelanggan tertinggi: <b>${esc(perCase.gol)}</b>, ${rp(perCase.rp / perCase.n)} per pelanggan.`);
   }
   if (k.anomali) ins.push(`<b>${num(k.anomali)}</b> baris pemeriksaan bernilai TS tidak wajar sehingga tidak dihitung. Perbaiki di file sumber lalu unggah ulang file bulan tersebut; baris dengan ID_P2TL sama akan diperbarui.`);
-  ins.push(`Cakupan <b>${pct(ratio(k.uniq, k.aktif), 2)}</b> pelanggan aktif pada periode ini. Lihat <a href="#/risiko">Profil Risiko</a> untuk menajamkan target operasi.`);
+  ins.push(`Cakupan <b>${pct(ratio(k.uniq, k.aktif), 2)}</b> pelanggan aktif pada periode ini. Lihat <a href="#/cakupan">Peta Kerja</a> untuk menajamkan target operasi.`);
   if (c) ins.push(`Dibanding periode pembanding: pemeriksaan ${delta(k.n, c.n)}, temuan ${delta(k.t, c.t)}, nilai TS ${delta(k.rp, c.rp)}.`);
   const capHtml = o ? capaianCard(o) : `<div class="note warn">Blok capaian target belum tersedia (${esc(cap.err)}). Jalankan file <b>supabase/update-v1.6.sql</b> dan <b>update-v1.7.sql</b> di Supabase SQL Editor.</div>`;
   const notes = card('Catatan analis (otomatis)', null, `<ul class="ins">${ins.map((x) => `<li>${x}</li>`).join('')}</ul>`, 'data-print="notes"');
@@ -207,73 +207,6 @@ async function kinerja(ctx) {
 
 
 // ======================= PETA KERJA (lihat peta.js) =======================
-
-// ======================= RISIKO =======================
-let rkKat = 'Tinggi';
-const JN_LBL = { 1: '<40 jam', 2: '40–80 jam', 3: '80–120 jam', 4: '120–200 jam', 5: '≥200 jam' };
-const TERA_LBL = { 1: '≤2012', 2: '2013–16', 3: '2017–20', 4: '2021–23', 5: '2024+' };
-async function risiko(ctx) {
-  const d = await ctx.rpc('f_risiko', ctx.params({ p_kategori: rkKat || null, p_limit: 300 }));
-  if (!ctx.alive()) return;
-  const canUp = ['uploader', 'admin'].includes(ctx.me?.role);
-  const btnSkor = canUp ? '<button class="btn" type="button" id="hskor">Hitung ulang skor</button><span class="sub" id="hskm" style="margin-left:8px"></span>' : '';
-  const bindSkor = () => { const bt = ctx.el.querySelector('#hskor'); if (!bt) return; bt.onclick = async () => {
-    bt.disabled = true; const m = ctx.el.querySelector('#hskm'); m.textContent = 'Menghitung (±20 detik)…';
-    try { const n = await ctx.rpc('f_hitung_skor', {}, { cache: false }); await ctx.refresh(); m.textContent = `${num(n)} pelanggan berskor.`; risiko(ctx); }
-    catch (e) { m.textContent = 'Gagal: ' + e.message; bt.disabled = false; } }; };
-  if (!d.blth) { ctx.el.innerHTML = `<div class="note warn">Skor risiko belum tersedia. Pastikan DIL dan data pemakaian (DPM paskabayar / OLAP prabayar) sudah diunggah di <a href="#/data">Kelola Data</a>, lalu hitung skornya. ${btnSkor}</div>`; bindSkor(); return; }
-  const mk = d.merk_hit.filter((m) => !/pilih|lain/i.test(m.k || ''));
-  const blank = d.merk_hit.filter((m) => /pilih|lain/i.test(m.k || ''));
-  const jn1 = d.jn_hit.find((r) => r.o === 1);
-  const tot = d.jn_hit.reduce((a, r) => ({ n: a.n + r.n, t: a.t + r.t }), { n: 0, t: 0 });
-  const sig = card('Sinyal dari hasil pemeriksaan', `Hit rate pemeriksaan pada periode terpilih, dikelompokkan per kondisi. Makin tinggi, makin layak dijadikan kriteria Target Operasi.`,
-    `<div class="three">
-      <div><div class="lbl" style="margin-bottom:10px">Jam nyala di bulan pemeriksaan</div>${hbars(d.jn_hit.map((r) => ({ l: JN_LBL[r.o], v: ratio(r.t, r.n) || 0, c: r.o === 1 ? C.s2 : C.s1, x: `(${num(r.t)}/${num(r.n)})` })), { fmt: (v) => pct(v), lw: 84, vw: 130 })}
-        ${jn1 && tot.n ? `<p class="sub">Jam nyala di bawah 40 jam: hit rate <b>${pct(ratio(jn1.t, jn1.n))}</b>, dibanding rata-rata ${pct(ratio(tot.t, tot.n))}.</p>` : ''}</div>
-      <div><div class="lbl" style="margin-bottom:10px">Merk meter (min. 30 diperiksa)</div>${hbars(mk.slice(0, 8).map((m) => ({ l: title(m.k || '-'), v: ratio(m.t, m.n) || 0, x: `(${num(m.t)}/${num(m.n)})` })), { fmt: (v) => pct(v), lw: 100, vw: 130 })}
-        ${blank.length ? `<p class="sub">Merk tidak terisi (${blank.map((b) => esc(b.k)).join(', ')}): ${num(sumBy(blank, 't'))} temuan dari ${num(sumBy(blank, 'n'))}, umumnya kasus P4.</p>` : ''}</div>
-      <div><div class="lbl" style="margin-bottom:10px">Tahun tera meter</div>${hbars(d.tera_hit.map((r) => ({ l: TERA_LBL[r.o], v: ratio(r.tm, r.n) || 0, x: `(${num(r.tm)}/${num(r.n)})` })), { fmt: (v) => pct(v), lw: 70, vw: 130 })}</div>
-    </div>`);
-  const pool = grid([
-    kpi('PRABAYAR TIDAK BELI TOKEN', d.has_pra ? num(d.pool.nobuy) : '–', `Sepanjang ${blthLabel(d.blth_pra || d.blth)}, belum diperiksa 90 hari`, C.s2),
-    kpi('PRABAYAR JAM NYALA <40', d.has_pra ? num(d.pool.prajn) : '–', 'Rata-rata kWh token 3 bulan ÷ kVA', C.s2),
-    kpi('PASKABAYAR JAM NYALA <40', d.has_pas ? num(d.pool.pasjn) : '–', 'Kode baca normal', C.s2),
-    kpi('KODE BACA BERMASALAH', d.has_pas ? num(d.pool.kd) : '–', 'Meter macet / tidak ada / MCB / tinggi', C.s2),
-  ].join(''), 210);
-  const kat = Object.fromEntries(d.kat.map((x) => [x.k, x.n]));
-  const pemakaianTxt = [d.blth_pas ? `DPM ${blthLabel(d.blth_pas)}` : '', d.blth_pra ? `OLAP ${blthLabel(d.blth_pra)}` : ''].filter(Boolean).join(' dan ') || `pemakaian ${blthLabel(d.blth)}`;
-  const w = table([{ h: 'Sinyal', k: 'a' }, { h: 'Sumber data', k: 'b' }, { h: 'Bobot', k: 'c', r: 1 }], [
-    { a: 'Jam nyala < 40 jam/bulan (prabayar: rata-rata 3 bulan)', b: 'DPM / OLAP prabayar', c: 35 }, { a: 'Prabayar tidak membeli token sebulan penuh', b: 'OLAP prabayar', c: 20 },
-    { a: 'Kode baca bermasalah', b: 'DPM', c: 15 }, { a: 'Pemakaian turun ≥50% vs rata-rata 3 bulan sebelumnya (prabayar: hanya yang membeli bulan ini)', b: 'DPM / OLAP (multi-bulan)', c: 15 },
-    { a: 'Daya ≥2.200 VA dengan jam nyala < 40', b: 'DPM / OLAP', c: 10 }, { a: 'Meter tera ≤2012', b: 'DIL', c: 10 },
-    { a: 'Ada temuan di gardu yang sama (6 bulan)', b: 'Pemeriksaan + DIL', c: 5 }]);
-  const wc = card('Komponen skor risiko', `Skor 0–100 per pelanggan, dihitung dari ${pemakaianTxt}. Pelanggan yang sudah diperiksa dalam 90 hari terakhir dikeluarkan dari daftar.`,
-    w + `<div class="legend"><span class="chip crit">Tinggi ≥60 · ${num(kat.Tinggi || 0)}</span><span class="chip warn">Sedang 35–59 · ${num(kat.Sedang || 0)}</span><span class="chip" title="Perkiraan: jumlah pelanggan yang diskor dikurangi yang diperiksa 90 hari terakhir">Rendah &lt;35 · ±${num(kat.Rendah || 0)}</span></div>`);
-  const chipK = (k) => `<span class="chip ${k === 'Tinggi' ? 'crit' : k === 'Sedang' ? 'warn' : ''}">${k}</span>`;
-  const sigs = (r) => [r.jn !== null && r.jn < 40 ? `JN ${num(r.jn, 0)} jam` : '', r.layanan === 'PRABAYAR' && !r.beli ? 'Tidak beli token' : '',
-    r.kd && r.kd !== 'NORMAL' ? title(r.kd) : '', r.prev_k > 0 && r.kwh < 0.5 * r.prev_k ? 'Turun ≥50%' : '', r.tahun_tera && r.tahun_tera <= 2012 ? `Tera ${r.tahun_tera}` : '']
-    .filter(Boolean).map((s) => `<span class="chip">${esc(s)}</span>`).join(' ');
-  const lc = card('Daftar calon Target Operasi', `Diurutkan dari skor tertinggi. Menampilkan ${num(d.list.length)} teratas.`,
-    `<div style="display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end"><div class="fld"><label for="rk">KATEGORI</label><select id="rk"><option value="Tinggi" ${rkKat === 'Tinggi' ? 'selected' : ''}>Tinggi</option><option value="Sedang" ${rkKat === 'Sedang' ? 'selected' : ''}>Sedang</option><option value="" ${!rkKat ? 'selected' : ''}>Semua (skor &gt; 0)</option></select></div>
-      <div class="spacer"></div><button class="btn pri" type="button" id="rkx">${icon(IC.dl, 16)}Ekspor ke Excel untuk regu (maks. 5.000)</button></div>` +
-    table([{ h: 'IDPEL', k: 'idpel', f: (v) => `<span class="mono">${esc(v)}</span>` }, { h: 'Nama', k: 'nama', f: (v) => esc(title(v || '-')) }, { h: 'Tarif/Daya', k: 'tarif', f: (v, r) => `${esc(v)} / ${num(r.daya)}` },
-      { h: 'Layanan', k: 'layanan', f: (v) => esc(title(v)) }, { h: 'Gardu', k: 'gardu' }, { h: 'Kelurahan', k: 'kelurahan', f: (v) => esc(title(v || '-')) },
-      { h: 'kWh', k: 'kwh', r: 1, f: (v) => num(v, 1) }, { h: 'Sinyal', k: 'x', f: (v, r) => sigs(r) }, { h: 'Skor', k: 'skor', r: 1 }, { h: 'Risiko', k: 'kat', f: chipK },
-      { h: '', k: 'lat', f: (v, r) => (r.lat ? `<a href="${gmaps(r.lat, r.lon)}" target="_blank" rel="noopener" aria-label="Lokasi di Google Maps">${icon(IC.pin, 15)}</a>` : '') }], d.list, { maxh: 560 }));
-  const ganti = '<div class="note"><b>Akan digantikan.</b> Calon TO kini dibuat terpisah per layanan dengan bobot dari hasil pemeriksaan: <a href="#/pascabayar">Pascabayar: Pola &amp; Profil</a> dan <a href="#/prabayar">Prabayar: Pola &amp; Profil</a>. Halaman ini tetap tersedia sampai Peta Kerja beralih ke skor baru.</div>';
-  ctx.el.innerHTML = ganti + sig + pool + `<div class="two">${wc}${card('Cara membaca', null, `<ul class="ins"><li>Skor dihitung untuk <b>pelanggan paskabayar di DPM ${d.blth_pas ? blthLabel(d.blth_pas) : '(belum ada)'}</b> dan <b>pelanggan prabayar</b> yang membeli token dalam 3 bulan s.d. ${d.blth_pra ? blthLabel(d.blth_pra) : '(OLAP belum ada)'} atau tercatat aktif di DIL. DIL dipakai untuk nama, alamat, koordinat, gardu, dan tahun tera.</li><li>Sinyal "turun ≥50%" baru aktif bila sudah ada data 3 bulan sebelumnya.</li><li>Bobot awal ini bisa dikalibrasi ulang setelah beberapa bulan, dengan membandingkan skor dengan hit rate aktual di halaman ini.</li><li>Pelanggan yang tidak membeli token bisa juga berarti rumah kosong. Pastikan di lapangan.</li></ul>`)}</div>` + lc;
-  ctx.el.querySelector('#rk').onchange = (e) => { rkKat = e.target.value; risiko(ctx); };
-  if (canUp) { const w = ctx.el.querySelector('#rkx'); if (w) { w.insertAdjacentHTML('beforebegin', btnSkor); bindSkor(); } }
-  ctx.el.querySelector('#rkx').onclick = async (e) => {
-    e.target.disabled = true; e.target.textContent = 'Menyiapkan…';
-    try {
-      const big = await ctx.rpc('f_risiko', ctx.params({ p_kategori: rkKat || null, p_limit: 5000 }), { cache: false });
-      exportXlsx(`calon_TO_${rkKat || 'semua'}_${blthLabel(d.blth).replace(' ', '')}.xlsx`, [['Calon TO', big.list.map((r) => ({ IDPEL: r.idpel, Nama: r.nama, Tarif: r.tarif, Daya: r.daya, Layanan: r.layanan,
-        Gardu: r.gardu, Kelurahan: r.kelurahan, Kecamatan: r.kecamatan, Merk: r.merk, 'Tahun tera': r.tahun_tera, 'Jam nyala': r.jn, kWh: r.kwh, 'Rata kWh 3 bln': r.prev_k,
-        'Kode baca': r.kd, 'Beli token': r.layanan === 'PRABAYAR' ? (r.beli ? 'Ya' : 'Tidak') : '', Skor: r.skor, Risiko: r.kat, Lat: r.lat, Lon: r.lon, 'Google Maps': r.lat ? gmaps(r.lat, r.lon) : '' }))]]);
-    } finally { e.target.disabled = false; e.target.innerHTML = `${icon(IC.dl, 16)}Ekspor ke Excel untuk regu (maks. 5.000)`; }
-  };
-}
 
 // ======================= PEMBAYARAN =======================
 async function pembayaran(ctx) {
@@ -404,4 +337,4 @@ async function drawer(ctx, r) {
   } else dr.querySelector('#uh').innerHTML = empty('Non-pelanggan (P4): tidak ada riwayat pemakaian');
 }
 
-export const PAGES = { ringkasan, temuan, kinerja, cakupan, risiko, pembayaran, recovery, detail };
+export const PAGES = { ringkasan, temuan, kinerja, cakupan, pembayaran, recovery, detail };

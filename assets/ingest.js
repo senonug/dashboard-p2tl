@@ -133,7 +133,6 @@ export async function applyRecords(parsed, cfg, onProgress = () => {}, signal) {
   const rows = parsed.records;
   const bulanan = def.mode === 'bulanan';
   const job = bulanan ? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}` : null;
-  if (parsed.ds === 'dil' && snapshot) for (const r of rows) r.snapshot = snapshot;
   if (bulanan) for (const r of rows) r.job = job;
   const n = rows.length;
   const cols = def.cols || (n ? Object.keys(rows[0]) : []);
@@ -190,6 +189,8 @@ export async function applyRecords(parsed, cfg, onProgress = () => {}, signal) {
       }
     }
   }
+  // v1.13: label snapshot DIL disimpan sekali di dil_info (tidak lagi per baris)
+  if (parsed.ds === 'dil' && snapshot) { try { await rpc('f_dil_snapshot', { p_snapshot: snapshot }); } catch (e) { /* tidak fatal */ } }
   try { await rpc('f_after_upload', { p_dataset: parsed.ds }); } catch (e) { /* tidak fatal */ }
   // v1.11: pelanggan DIL berstatus BONGKAR/HAPUS yang belum pernah diperiksa tidak disimpan
   let dilDibuang = null;
@@ -200,8 +201,8 @@ export async function applyRecords(parsed, cfg, onProgress = () => {}, signal) {
             ...(hasil.length ? { bulan: hasil } : {}), ...(dilDibuang !== null ? { dil_dibuang: dilDibuang } : {}) } };
   const lr = await fetch(`${url}/rest/v1/upload_log`, { method: "POST", headers: { ...H, Prefer: "return=minimal" }, body: JSON.stringify(log) });
   if (!lr.ok) throw new Error('Gagal mencatat riwayat unggah: ' + (await lr.text()));
-  // skor risiko dihitung sekali oleh halaman setelah antrean unggah selesai
-  return { sent: n, bytes, needSkor: ['dil', 'paska', 'pra'].includes(parsed.ds), needPaska: ['pemeriksaan', 'paska', 'paska_olap', 'dil'].includes(parsed.ds), needPra: ['pemeriksaan', 'pra', 'ct', 'dil'].includes(parsed.ds), hasil };
+  // pola & calon dihitung sekali oleh halaman setelah antrean unggah selesai
+  return { sent: n, bytes, needPaska: ['pemeriksaan', 'paska', 'paska_olap', 'dil'].includes(parsed.ds), needPra: ['pemeriksaan', 'pra', 'ct', 'dil'].includes(parsed.ds), hasil };
 }
 
 export { DATASETS, REQUIRED };
