@@ -18,7 +18,8 @@ const EV_RAMP = ['#efe7fb', '#d5c3f4', '#b49bea', '#8f6fda', '#6a4bc4'];
 const ZERO_FILL = '#F5A623', ZERO_LINE = '#B86E00';
 const RISK_C = { Tinggi: '#b42318', Sedang: '#f08a24' };
 const NON_DIL = '#7a3412';
-const POLA_C = '#7F77DD'; // lapisan Pola TO tim
+const POLA_C = '#7F77DD';
+const CARI_C = '#E8590C'; // lapisan Pola TO tim
 const LAYN = { pas: 'Pascabayar', pra: 'Prabayar' };
 const SES_C = '#7d8aa0';
 const GOLS = ['Sesuai', ...GOL_ORDER];
@@ -211,7 +212,7 @@ export async function cakupan(ctx) {
   let hitAt = 0; // penanda klik pada objek agar klik peta tidak ikut terpicu
   const hit = () => { hitAt = Date.now(); };
 
-  const gridL = L().featureGroup(), perL = L().featureGroup(), riskL = L().featureGroup(), cellL = L().featureGroup(), srchL = L().featureGroup(), polaL = L().featureGroup();
+  const gridL = L().featureGroup(), perL = L().featureGroup(), riskL = L().featureGroup(), cellL = L().featureGroup(), srchL = L().featureGroup(), polaL = L().featureGroup(), cariL = L().featureGroup();
   const daysSince = (iso) => Math.max(0, Math.round((new Date(ctx.f.to) - new Date(iso)) / 864e5));
   const lastTxt = (c) => (!c.last ? `Belum pernah diperiksa sejak ${sinceTxt()}` : `Terakhir diperiksa ${tglPendek(c.last)} (${num(daysSince(c.last))} hari)`);
   // Poin prioritas sel: risiko tinggi ×3, sedang ×1, lama / belum pernah diperiksa, populasi besar
@@ -368,13 +369,29 @@ export async function cakupan(ctx) {
     renderLegend();
   }
 
+
+  // v1.14: hasil Cari TO pascabayar (dikirim dari tab Cari TO lewat window.__cariTO)
+  function drawCari() {
+    cariL.clearLayers();
+    const D = window.__cariTO;
+    if (!D) return;
+    const b = [];
+    for (const [la, lo, idpel, no, why] of D.pts) {
+      b.push([la, lo]);
+      L().marker([la, lo], { icon: L().divIcon({ className: 'pkcari', html: `<b>${no}</b>`, iconSize: [22, 22] }) })
+        .bindTooltip(`#${no} · IDPEL ${esc(idpel)}<br>${esc(why || '')}`, { className: 'pktip' })
+        .on('click', () => { hit(); selectRisk({ lat: la, lon: lo, idpel, skor: null, kat: null }); }).addTo(cariL);
+    }
+    if (b.length) m.fitBounds(b, { padding: [30, 30], maxZoom: 16 });
+  }
   const applyLayers = () => {
-    for (const l of [gridL, perL, riskL, polaL, cellL, srchL]) m.removeLayer(l);
+    for (const l of [gridL, perL, riskL, polaL, cariL, cellL, srchL]) m.removeLayer(l);
     if (PK.lay.grid) gridL.addTo(m);
     cellL.addTo(m);
     if (PK.lay.periksa) perL.addTo(m);
     if (PK.lay.risiko) riskL.addTo(m);
     if (PK.lay.pola) polaL.addTo(m);
+    if (window.__cariTO) cariL.addTo(m);
     srchL.addTo(m);
     restyle(); renderLegend();
   };
@@ -392,12 +409,14 @@ export async function cakupan(ctx) {
     if (PK.lay.periksa && PK.gol.size) rows.push(`<div class="pklg"><b>Pemeriksaan</b>${GOLS.filter((g) => PK.gol.has(g)).map((g) => `<span>${dot(golCol(g))}${g === 'Sesuai' ? sesLbl : g}</span>`).join('')}</div>`);
     if (PK.lay.risiko) rows.push(`<div class="pklg"><b>Calon TO</b>${PK.rlay.pas ? `<span>${dia(RISK_C.Tinggi)}Pascabayar</span>` : ''}${PK.rlay.pra ? `<span>${dot(RISK_C.Tinggi, true)}Prabayar</span>` : ''}${PK.rkat.Tinggi ? `<span>${dot(RISK_C.Tinggi)}Tinggi ≥60</span>` : ''}${PK.rkat.Sedang ? `<span>${dot(RISK_C.Sedang)}Sedang 35–59</span>` : ''}${!PK.rlay.pas && !PK.rlay.pra ? '<span style="color:var(--muted)">pilih Pascabayar / Prabayar</span>' : `<span style="color:var(--muted)">${m.getZoom() < Z_PT ? 'angka = jumlah calon; perbesar untuk titik' : esc(riskInfo)}</span>`}</div>`);
     if (PK.lay.pola) rows.push(`<div class="pklg"><b>Pola TO tim</b><span><i class="dot" style="background:#fff;box-shadow:0 0 0 2px ${POLA_C};border-radius:50%"></i>anggota pola tersimpan</span>${polaD ? `<span style="color:var(--muted)">${num(polaD.pts.length)} pelanggan · ${num(polaD.pola.length)} pola</span>` : ''}</div>`);
+    if (window.__cariTO) rows.push(`<div class="pklg"><b>Hasil Cari TO</b><span><i class="sq" style="background:${CARI_C}"></i>${esc(window.__cariTO.nama)} · ${num(window.__cariTO.pts.length)} pelanggan</span><span><button type="button" class="btn" id="pkcaritutup" style="padding:0 8px;height:22px;font-size:11px">Tutup</button></span></div>`);
     if (PK.det || PK.pt) rows.push(`<div class="pklg"><b>Pelanggan</b><span>${dot(C.gray)}Belum diperiksa</span><span>${dot(C.s1)}Diperiksa, sesuai</span><span>${dot(C.s2)}Temuan</span>${PK.pt ? `<span>${dot(NON_DIL)}Non-DIL (P4)</span>` : ''}</div>`);
-    if (PK.legOpen === null) PK.legOpen = window.innerWidth >= 1500; // layar laptop: legenda terlipat agar peta lega
+    if (PK.legOpen === null) PK.legOpen = window.innerWidth >= 1500 || !!window.__cariTO; // layar laptop: legenda terlipat agar peta lega
     legEl.innerHTML = `<button type="button" class="pklegbtn" id="pklegt" aria-expanded="${PK.legOpen}">Legenda <span aria-hidden="true">${PK.legOpen ? '▾' : '▸'}</span></button>${PK.legOpen ? rows.join('') : ''}`;
     legEl.classList.toggle('shut', !PK.legOpen);
     legEl.style.display = rows.length ? '' : 'none';
     legEl.querySelector('#pklegt').onclick = () => { PK.legOpen = !PK.legOpen; renderLegend(); };
+    const ct = legEl.querySelector('#pkcaritutup'); if (ct) ct.onclick = () => { window.__cariTO = null; drawCari(); applyLayers(); };
   }
 
   // ---------- panel konteks ----------
@@ -715,7 +734,7 @@ export async function cakupan(ctx) {
   box.querySelector('#pkper').onclick = () => window.scrollTo({ top: 0, behavior: 'smooth' });
 
   // ---------- keadaan awal ----------
-  drawGrid(); drawPeriksa(); applyLayers(); drawRisk(); drawPola();
+  drawGrid(); drawPeriksa(); applyLayers(); drawRisk(); drawPola(); drawCari();
   ensureLevel(); // bila zoom awal ternyata butuh ukuran sel lain
   if (!PK.entered) {
     PK.entered = true;

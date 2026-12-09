@@ -5,9 +5,10 @@ import { polaTab, setTelusur } from './pola_paska.js';
 import { statistikTab } from './statistik_paska.js';
 import { calonTab, setCalonCek, muatCalon } from './calon_paska.js';
 import { setContoh } from './contoh.js';
+import { cariTab } from './cari.js';
 import { P, ambilPola, kodeKunci, kodeTeks, kodeGrup, KD_AB } from './bersama_paska.js';
 
-let tab = 'statistik';
+let tab = 'cari'; // v1.14: Cari TO jadi tab utama
 let lastId = null;
 let rentangBln = 12;
 
@@ -32,7 +33,7 @@ function sumberChip(d) {
 const singkat = (raw) => { const k = kodeKunci(raw); return k === 'lain' ? '?' : k === 'normal' ? 'Z' : k || ''; };
 
 // Panel tiap tab disimpan: pindah ke tab yang sudah pernah dibuka tidak menggambar ulang.
-const TABS = [['pola', 'Pola temuan'], ['statistik', 'Statistik tanda'], ['calon', 'Calon TO pascabayar'], ['profil', 'Profil pelanggan']];
+const TABS = [['cari', 'Cari TO'], ['pola', 'Pola temuan'], ['statistik', 'Statistik tanda'], ['calon', 'Skor otomatis'], ['profil', 'Profil pelanggan']];
 const PN = { ctx: null, el: {}, versi: {}, gulir: {}, nav: null };
 
 export async function pascabayar(ctx) {
@@ -70,12 +71,13 @@ async function tampilkan(ctx, t, keAtas = false) {
   ctx.el.querySelectorAll('[data-t]').forEach((b) => { const on = b.dataset.t === t; b.classList.toggle('on', on); b.setAttribute('aria-selected', on); });
   for (const [k] of TABS) PN.el[k].hidden = k !== t;
   const box = PN.el[t];
-  const kunci = t === 'profil' ? lastId : t === 'calon' ? `c${P.gen}` : `${P.v}-${P.gen}`;
+  const kunci = t === 'profil' ? lastId : t === 'calon' ? `c${P.gen}` : t === 'cari' ? 'cari' : `${P.v}-${P.gen}`;
   const perlu = !box.dataset.ok || PN.versi[t] !== kunci;
   window.scrollTo(0, keAtas || perlu ? 0 : PN.gulir[t] || 0);
   if (!perlu) return;
   box.dataset.ok = '1'; PN.versi[t] = kunci;
-  if (t === 'pola') await polaTab(ctx, box, PN.nav);
+  if (t === 'cari') await cariTab(ctx, box, PN.nav.profil);
+  else if (t === 'pola') await polaTab(ctx, box, PN.nav);
   else if (t === 'statistik') await statistikTab(ctx, box, PN.nav);
   else if (t === 'calon') await calonTab(ctx, box, PN.nav.profil);
   else await profil(ctx, box);
