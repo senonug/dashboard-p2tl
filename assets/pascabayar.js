@@ -28,7 +28,7 @@ const KD_SEV = (raw) => {
 // v1.11a: asal data bulanan (DPM / OLAP pascabayar)
 function sumberChip(d) {
   const o = d.pakai.filter((x) => x.olap).length, m = d.pakai.length - o;
-  return o ? `<span class="chip" title="Bulan dari OLAP pascabayar tidak punya kode baca">Sumber: DPM ${num(m)} bln · OLAP ${num(o)} bln</span>` : '';
+  return `<span class="chip" title="Bulan = bulan pemakaian (rekening − 1). kWh & jam nyala dari OLAP bila ada; kode baca dari DPM">Bulan pemakaian · OLAP ${num(o)} bln${m ? ` · DPM saja ${num(m)} bln` : ''}</span>`;
 }
 const singkat = (raw) => { const k = kodeKunci(raw); return k === 'lain' ? '?' : k === 'normal' ? 'Z' : k || ''; };
 

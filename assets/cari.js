@@ -10,7 +10,7 @@ const AWAL = () => ({
   bln: 6, gabung: 'dan', urut: 'hilang',
   turun: { on: false, pct: 30, n: 2 }, zigzag: { on: false, pct: 30, n: 2 }, minim: { on: false, kwh: 20, n: 2, kecuali: ['RUMAH KOSONG'] },
   rata3: { on: false, pct: 40 }, jn: { on: false, lt: 40, gt: 720, n: 2 }, kode: { on: false, kode: [], n: 1 }, sejenis: { on: false, pct: 10 },
-  skor: { on: false, min: 60 }, daya: [], tarif: [], kec: '', belum: 180,
+  skor: { on: false, min: 60 }, dlpd: { on: false, kode: [], n: 1 }, gm: { on: false }, daya: [], tarif: [], kec: '', belum: 180,
 });
 const S = { data: null, muat: null, p: null, templat: [], nama: '', hasil: null };
 
@@ -23,7 +23,7 @@ function urai(teks, his) {
     const k = new Float32Array(12).fill(NaN);
     const kk = (his ? f[8] : f[6]).split(',');
     for (let i = 0; i < 12 && i < kk.length; i++) if (kk[i] !== '') k[i] = +kk[i];
-    const r = { idpel: f[0], daya: +f[1] || 0, tf: f[2], kc: +f[3] || 0, k, kd: (his ? f[9] : f[7]) || '' };
+    const r = { idpel: f[0], daya: +f[1] || 0, tf: f[2], kc: +f[3] || 0, k, kd: (his ? f[9] : f[7]) || '', dl: (his ? f[10] : f[8]) || '', gm: his ? 0 : +f[9] || 0 };
     if (his) { r.t = f[4] === '1'; r.b = f[5] === '1'; r.kwh = +f[6] || 0; r.rp = +f[7] || 0; }
     else { r.skor = f[4] === '' ? null : +f[4]; r.pr = f[5] ? +f[5] : 0; }
     out.push(r);
@@ -49,48 +49,59 @@ async function muatData(ctx, tulis) {
     const kodeN = new Map();
     for (const x of cur) for (const c of x.kd) if (c !== '.') kodeN.set(c, (kodeN.get(c) || 0) + 1);
     const kodeAda = [...kodeN.entries()].sort((a, b) => b[1] - a[1]).map(([c, n]) => ({ nama: meta.kode[KODE_CH.indexOf(c)], n }));
-    return { meta, cur, his, tarif, kodeAda };
+    const dlN = new Map();
+    for (const x of cur) for (const c of x.dl) if (c !== '.') dlN.set(c, (dlN.get(c) || 0) + 1);
+    const dlpdAda = [...dlN.entries()].sort((a, b) => b[1] - a[1]).map(([c, n]) => ({ nama: (meta.dlpd || [])[KODE_CH.indexOf(c)], n })).filter((x) => x.nama);
+    return { meta, cur, his, tarif, kodeAda, dlpdAda };
   })();
   try { S.data = await S.muat; return S.data; } finally { S.muat = null; }
 }
 
 // ---------- penilaian ----------
-function nilai(rows, p, kodeMap, isHis) {
-  const N = p.bln, o = 12 - N;
+function nilai(rows, p, kodeMap, isHis, dlpdMap = new Map()) {
+  const N = p.bln;
   const mx = new Set((p.minim.kecuali || []).map((n) => kodeMap.get(n)).filter(Boolean));
   const kx = new Set((p.kode.kode || []).map((n) => kodeMap.get(n)).filter(Boolean));
-  const fd = p.daya.length ? new Set(p.daya) : null, ft = p.tarif.length ? new Set(p.tarif) : null;
+  const dx = new Set((p.dlpd?.kode || []).map((n) => dlpdMap.get(n)).filter(Boolean));
   const kec = p.kec ? +p.kec : 0;
   const pakai = [];
+  const v = new Float64Array(12), cc = new Array(12), dd = new Array(12);
   for (const x of rows) {
-    if (fd && !fd.has(dayaKel(x.daya))) continue;
-    if (ft && !ft.has(x.tf)) continue;
     if (kec && x.kc !== kec) continue;
-    const k = x.k; let s = 0, n = 0, s1 = 0, n1 = 0, s2 = 0, n2 = 0;
-    let tu = 0, zz = 0, mi = 0, jn = 0, kd = 0;
-    const h = Math.floor(N / 2);
-    for (let i = o; i < 12; i++) {
-      const v = k[i], c = x.kd[i] || '.';
-      if (!Number.isNaN(v)) { s += v; n++; if (i - o < h) { s1 += v; n1++; } else { s2 += v; n2++; } }
-      if (i > o && k[i - 1] > 0 && !Number.isNaN(v) && v <= k[i - 1] * (1 - p.turun.pct / 100)) tu++;
+    // ambil N bulan terakhir yang ADA datanya (bulan OLAP yang belum diunggah dilewati);
+    // kWh di atas kapasitas daya (kVA × 744 jam) dianggap salah catat dan dibuang
+    const cap = x.daya > 0 ? (x.daya / 1000) * 744 * 1.05 : Infinity;
+    let m = 0, aneh = 0;
+    for (let i = 11; i >= 0 && m < N; i--) {
+      const w = x.k[i];
+      if (Number.isNaN(w)) continue;
+      if (w > cap) { aneh++; continue; }
+      v[N - 1 - m] = w; cc[N - 1 - m] = x.kd[i] || '.'; dd[N - 1 - m] = x.dl[i] || '.'; m++;
+    }
+    if (m < Math.min(3, N)) continue;
+    const o = N - m; // indeks awal yang terisi
+    let s = 0, s1 = 0, n1 = 0, s2 = 0, n2 = 0, tu = 0, zz = 0, mi = 0, jn = 0, kd = 0, dn = 0;
+    const awal = i0Bulan(x, N);
+    const h = o + Math.floor(m / 2);
+    for (let i = o; i < N; i++) {
+      const w = v[i], c = cc[i];
+      s += w; if (i < h) { s1 += w; n1++; } else { s2 += w; n2++; }
+      if (i > o && v[i - 1] > 0 && w <= v[i - 1] * (1 - p.turun.pct / 100)) tu++;
       if (i > o + 1) {
-        const a = k[i - 2], b = k[i - 1];
-        if (!Number.isNaN(a) && !Number.isNaN(b) && !Number.isNaN(v) && Math.sign(v - b) * Math.sign(b - a) < 0
-          && Math.abs(v - b) >= p.zigzag.pct / 100 * Math.max(b, 1) && Math.abs(b - a) >= p.zigzag.pct / 100 * Math.max(a, 1)) zz++;
+        const a = v[i - 2], b = v[i - 1];
+        if (Math.sign(w - b) * Math.sign(b - a) < 0 && Math.abs(w - b) >= p.zigzag.pct / 100 * Math.max(b, 1) && Math.abs(b - a) >= p.zigzag.pct / 100 * Math.max(a, 1)) zz++;
       }
-      if (!Number.isNaN(v) && v <= p.minim.kwh && !mx.has(c)) mi++;
-      if (!Number.isNaN(v) && x.daya > 0) { const j = (v * 1000) / x.daya; if ((p.jn.lt !== '' && j < +p.jn.lt) || (p.jn.gt !== '' && j > +p.jn.gt)) jn++; }
+      if (w <= p.minim.kwh && !mx.has(c)) mi++;
+      if (x.daya > 0) { const j = (w * 1000) / x.daya; if ((p.jn.lt !== '' && j < +p.jn.lt) || (p.jn.gt !== '' && j > +p.jn.gt)) jn++; }
       if (kx.has(c)) kd++;
+      if (dx.has(dd[i])) dn++;
     }
-    if (!n) continue;
     let r3 = null;
-    if (N >= 6) {
-      let a = 0, na = 0, b = 0, nb = 0;
-      for (let i = 6; i < 9; i++) if (!Number.isNaN(k[i])) { a += k[i]; na++; }
-      for (let i = 9; i < 12; i++) if (!Number.isNaN(k[i])) { b += k[i]; nb++; }
-      if (na && nb && a > 0) r3 = Math.round((1 - (b / nb) / (a / na)) * 100);
+    if (m >= 6) {
+      const a = (v[N - 6] + v[N - 5] + v[N - 4]) / 3, b = (v[N - 3] + v[N - 2] + v[N - 1]) / 3;
+      if (a > 0) r3 = Math.round((1 - b / a) * 100);
     }
-    pakai.push({ x, r: s / n, tu, zz, mi, jn, kd, r3, h1: n1 ? s1 / n1 : null, h2: n2 ? s2 / n2 : null });
+    pakai.push({ x, r: s / m, m, aneh, tu, zz, mi, jn, kd, dn, awal, r3, h1: n1 ? s1 / n1 : null, h2: n2 ? s2 / n2 : null, kds: cc.slice(o, N).join('') });
   }
   // peringkat pemakaian dalam daya yang sama
   if (p.sejenis.on) {
@@ -112,35 +123,44 @@ function nilai(rows, p, kodeMap, isHis) {
     if (p.rata3.on && N >= 6) sy.push(z.r3 !== null && z.r3 >= p.rata3.pct);
     if (p.jn.on) sy.push(z.jn >= p.jn.n);
     if (p.kode.on) sy.push(z.kd >= p.kode.n);
+    if (p.dlpd?.on) sy.push(z.dn >= p.dlpd.n);
     if (p.sejenis.on) sy.push(z.prank <= p.sejenis.pct / 100);
     if (sy.length && !(p.gabung === 'atau' ? sy.some(Boolean) : sy.every(Boolean))) continue;
     if (!isHis) {
       if (p.skor.on && (z.x.skor ?? 0) < p.skor.min) continue;
+      if (p.gm?.on && z.x.gm && Math.floor(z.x.gm / 100) >= S.data.meta.bulan[z.awal]) continue;
       if (p.belum !== '' && +p.belum > 0 && z.x.pr && z.x.pr >= batas) continue;
     }
-    z.hilang = Math.max(0, z.h1 !== null && z.h2 !== null ? (z.h1 - z.h2) * (N - Math.floor(N / 2)) : 0, p.sejenis.on && z.med ? (z.med - z.r) * N : 0);
+    z.hilang = Math.max(0, z.h1 !== null && z.h2 !== null ? (z.h1 - z.h2) * (z.m - Math.floor(z.m / 2)) : 0, p.sejenis.on && z.med ? (z.med - z.r) * z.m : 0);
     out.push(z);
   }
   return { out, n: pakai.length };
 }
 
-function aktif(p) { return p.turun.on || p.zigzag.on || p.minim.on || p.rata3.on || p.jn.on || p.kode.on || p.sejenis.on || p.skor.on; }
+function i0Bulan(x, N) { let m = 0; for (let i = 11; i >= 0; i--) { if (!Number.isNaN(x.k[i])) { m++; if (m === N) return i; } } return 0; }
+
+function aktif(p) { return p.turun.on || p.zigzag.on || p.minim.on || p.rata3.on || p.jn.on || p.kode.on || p.sejenis.on || p.skor.on || p.dlpd?.on; }
 
 function hitung() {
   const D = S.data, p = S.p;
   if (!aktif(p)) { S.hasil = null; return; }
   const kodeMap = new Map(D.meta.kode.map((nm, i) => [nm, KODE_CH[i]]));
-  const c = nilai(D.cur, p, kodeMap, false);
-  const pHis = { ...p, sejenis: p.sejenis };
-  const h = nilai(D.his, pHis, kodeMap, true);
-  const semuaHis = nilai(D.his, { ...p, turun: { on: false }, zigzag: { on: false }, minim: { on: false, kecuali: [] }, rata3: { on: false }, jn: { on: false, lt: '', gt: '' }, kode: { on: false, kode: [] }, sejenis: { on: false }, skor: { on: false } }, kodeMap, true);
+  const dlpdMap = new Map((D.meta.dlpd || []).map((nm, i) => [nm, KODE_CH[i]]));
+  const c = nilai(D.cur, p, kodeMap, false, dlpdMap);
+  const h = nilai(D.his, p, kodeMap, true, dlpdMap);
+  const kosong = { on: false };
+  const semuaHis = nilai(D.his, { ...p, turun: kosong, zigzag: kosong, minim: { on: false, kecuali: [] }, rata3: kosong, jn: { on: false, lt: '', gt: '' }, kode: { on: false, kode: [] }, sejenis: kosong, skor: kosong, dlpd: { on: false, kode: [] } }, kodeMap, true);
+  // hitungan per kelompok daya & tarif dari SELURUH hasil (sebelum disaring), lalu saring
+  const dayaN = {}, tarifN = {};
+  for (const z of c.out) { const g = dayaKel(z.x.daya); dayaN[g] = (dayaN[g] || 0) + 1; tarifN[z.x.tf] = (tarifN[z.x.tf] || 0) + 1; }
+  const fd = p.daya.length ? new Set(p.daya) : null, ft = p.tarif.length ? new Set(p.tarif) : null;
+  const lolos = (z) => (!fd || fd.has(dayaKel(z.x.daya))) && (!ft || ft.has(z.x.tf));
+  const rows = c.out.filter(lolos), hb = h.out.filter(lolos), base = semuaHis.out.filter(lolos);
   const turunPct = (z) => (z.h1 > 0 && z.h2 !== null ? (1 - z.h2 / z.h1) * 100 : 0);
   const key = { hilang: (z) => z.hilang, turun: (z) => z.r3 ?? turunPct(z), daya: (z) => z.x.daya, skor: (z) => z.x.skor ?? -1 }[p.urut] || ((z) => z.hilang);
-  c.out.sort((a, b) => key(b) - key(a) || (a.x.idpel < b.x.idpel ? -1 : 1));
-  const dayaN = {}; for (const z of c.out) { const g = dayaKel(z.x.daya); dayaN[g] = (dayaN[g] || 0) + 1; }
-  const hb = h.out, base = semuaHis.out;
+  rows.sort((a, b) => key(b) - key(a) || (a.x.idpel < b.x.idpel ? -1 : 1));
   S.hasil = {
-    rows: c.out, dayaN, hilang: c.out.reduce((s, z) => s + z.hilang, 0),
+    rows, total: c.out.length, dayaN, tarifN, hilang: rows.reduce((s, z) => s + z.hilang, 0),
     bukti: { n: hb.length, t: hb.filter((z) => z.x.t).length, b: hb.filter((z) => z.x.b).length, kwh: hb.reduce((s, z) => s + (z.x.t ? z.x.kwh : 0), 0), rp: hb.reduce((s, z) => s + (z.x.t ? z.x.rp : 0), 0),
       bn: base.length, bt: base.filter((z) => z.x.t).length },
   };
@@ -154,14 +174,21 @@ function alasan(z, p, meta) {
   if (p.rata3.on && z.r3 !== null) a.push(`rata 3 bln ${z.r3 >= 0 ? 'turun' : 'naik'} ${Math.abs(z.r3)}%`);
   if (p.jn.on && z.jn) a.push(`jam nyala di luar batas ${z.jn} bln`);
   if (p.kode.on && z.kd) a.push(`kode ${p.kode.kode.join('/')} ${z.kd}×`);
+  if (p.dlpd?.on && z.dn) a.push(`DLPD ${p.dlpd.kode.join('/')} ${z.dn} bln`);
+  if (z.x.gm && Math.floor(z.x.gm / 100) >= meta.bulan[0]) a.push(`ganti meter ${String(z.x.gm).slice(6, 8)}/${String(z.x.gm).slice(4, 6)}/${String(z.x.gm).slice(0, 4)}`);
   if (p.sejenis.on && z.prank !== undefined) a.push(`${Math.round(z.prank * 100)}% terbawah di daya ${num(z.x.daya)}`);
-  const kd = [...new Set(z.x.kd.slice(12 - p.bln).split('').filter((c) => c !== '.'))].map((c) => meta.kode[KODE_CH.indexOf(c)]);
+  const kd = [...new Set(z.kds.split('').filter((c) => c !== '.'))].map((c) => meta.kode[KODE_CH.indexOf(c)]);
   if (kd.length) a.push(`kode baca: ${kd.slice(0, 3).join(', ')}`);
+  if (z.m < p.bln) a.push(`data ${z.m} dari ${p.bln} bln`);
+  if (z.aneh) a.push(`${z.aneh} bln kWh tak wajar dibuang`);
   return a.join(' · ');
 }
 
-function garis(k, n) {
-  const v = Array.from(k.slice(12 - n));
+function firstIdx(k, n) { let m = 0; for (let i = 11; i >= 0; i--) { if (!Number.isNaN(k[i])) { m++; if (m === n) return i; } } return 0; }
+
+function garis(k, n, daya) {
+  const cap = daya > 0 ? (daya / 1000) * 744 * 1.05 : Infinity;
+  const v = Array.from(k.slice(12 - n)).map((x) => (x > cap ? NaN : x));
   const ok = v.filter((x) => !Number.isNaN(x));
   if (!ok.length) return '';
   const mx = Math.max(...ok, 1), w = 84, hgt = 24;
@@ -188,14 +215,14 @@ function panel(D) {
     <div class="cari-kr">${cb('rata3.on', p.rata3.on, '')}Rata-rata 3 bulan terakhir turun ≥ ${inp('rata3.pct', p.rata3.pct)} % dari 3 bulan sebelumnya${p.bln < 6 ? ' <small style="color:var(--muted)">(perlu periode ≥6 bulan)</small>' : ''}</div>
     <div class="cari-kr">${cb('jn.on', p.jn.on, '')}Jam nyala &lt; ${inp('jn.lt', p.jn.lt)} atau &gt; ${inp('jn.gt', p.jn.gt, 52)}, minimal ${inp('jn.n', p.jn.n, 36)} bulan</div>
     <div class="cari-kr">${cb('kode.on', p.kode.on, '')}Kode baca berikut muncul minimal ${inp('kode.n', p.kode.n, 36)} kali:<div class="cari-chs">${kodeChip('kode')}</div></div>
+    <div class="cari-kr">${cb('dlpd.on', p.dlpd.on, '')}DLPD (penanda rekening OLAP) berikut muncul minimal ${inp('dlpd.n', p.dlpd.n, 36)} bulan:<div class="cari-chs">${D.dlpdAda.length ? D.dlpdAda.slice(0, 16).map((x) => `<button type="button" class="cari-ch ${p.dlpd.kode.includes(x.nama) ? 'on' : ''}" data-dlpd="${esc(x.nama)}" title="${num(x.n)} bulan-pelanggan">${esc(x.nama.replace(/\s+/g, ' ').trim())}</button>`).join('') : '<small style="color:var(--muted)">belum ada data DLPD — unggah OLAP pascabayar</small>'}</div></div>
+    <div class="cari-kr">${cb('gm.on', p.gm.on, '')}Kecualikan pelanggan yang ganti meter (cabut/pasang) di dalam periode</div>
     <div class="cari-kr">${cb('sejenis.on', p.sejenis.on, '')}Pemakaian di ${inp('sejenis.pct', p.sejenis.pct)} % terbawah pelanggan dengan daya sama</div>
     <div class="cari-kr">${cb('skor.on', p.skor.on, '')}Skor otomatis ≥ ${inp('skor.min', p.skor.min)}</div>
-    <div class="cari-kr" style="display:block">Daya <div class="cari-chs">${DAYA.map(([k, t]) => `<button type="button" class="cari-ch ${p.daya.includes(k) ? 'on' : ''}" data-daya="${k}">${t}</button>`).join('')}</div></div>
-    <div class="cari-kr" style="display:block">Tarif <div class="cari-chs">${D.tarif.map((t) => `<button type="button" class="cari-ch ${p.tarif.includes(t) ? 'on' : ''}" data-tarif="${esc(t)}">${esc(t)}</button>`).join('')}</div></div>
     <div class="cari-kr">Kecamatan <select data-k="kec" style="height:28px">${['<option value="">Semua</option>', ...D.meta.kec.map((k, i) => `<option value="${i + 1}" ${String(p.kec) === String(i + 1) ? 'selected' : ''}>${esc(k)}</option>`)].join('')}</select></div>
     <div class="cari-kr">Belum diperiksa ${inp('belum', p.belum, 52)} hari terakhir</div>
     <div style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="btn" id="creset">Kosongkan</button>${S.canSave ? '<button type="button" class="btn" id="csimpan">Simpan sebagai templat</button>' : ''}${S.canSave && S.nama ? '<button type="button" class="btn" id="chapus" style="color:#b42318">Hapus templat</button>' : ''}</div>
-    <p class="sub" style="margin:0">Pelanggan di daftar Pengecualian TO (${num(D.meta.dikecualikan)}) tidak ikut. Jam nyala = kWh ÷ kVA daya. Data: ${blthLabel(D.meta.bulan[12 - p.bln])} – ${blthLabel(D.meta.bulan[11])}.</p>
+    <p class="sub" style="margin:0">Pelanggan di daftar Pengecualian TO (${num(D.meta.dikecualikan)}) tidak ikut. Periode = ${p.bln} bulan terakhir yang ada datanya per pelanggan (bulan OLAP yang belum diunggah dilewati). kWh di atas kapasitas daya dibuang. Jam nyala = kWh ÷ kVA. Bulan pemakaian (rekening − 1): data s.d. ${blthLabel(D.meta.bulan[11])}.</p>
   </div>`;
 }
 
@@ -206,17 +233,18 @@ function hasilHtml(D) {
   const kali = hit !== null && base ? hit / base : null;
   const kecil = B.n < 30;
   const kp = `<div class="grid" style="--min:180px">
-    ${kpi('Cocok sekarang', num(H.rows.length), `pelanggan · perkiraan ${num(Math.round(H.hilang))} kWh hilang`)}
+    ${kpi('Cocok sekarang', num(H.rows.length), `${H.rows.length < H.total ? `dari ${num(H.total)} (disaring daya/tarif) · ` : 'pelanggan · '}perkiraan ${num(Math.round(H.hilang))} kWh hilang`)}
     ${kpi('Bukti: hit rate dulu', kecil ? 'belum cukup' : pct(hit * 100, 1), kecil ? `hanya ${num(B.n)} pemeriksaan lama yang cocok (perlu ≥30)` : `${kali ? `${kali.toFixed(1).replace('.', ',')}× rata-rata ${pct(base * 100, 1)}` : ''} · ${num(B.t)} temuan dari ${num(B.n)} pemeriksaan`)}
     ${kpi('Bukti: P2–P4 · kWh TS', `${num(B.b)} · ${num(B.kwh)} kWh`, `Rp TS ${num(Math.round(B.rp / 1e6))} juta (keterangan; tanpa TS tidak wajar & pengecualian)`)}
   </div>
-  <p class="sub" style="margin:2px 0 0">Bukti = kriteria yang sama diterapkan ke ${p.bln} bulan sebelum setiap pemeriksaan pascabayar yang tercatat${p.skor.on || +p.belum > 0 ? ' (skor dan "belum diperiksa" tidak ikut diuji karena tidak berlaku untuk masa lalu)' : ''}.</p>`;
-  const dn = DAYA.map(([k, t]) => (H.dayaN[k] ? `<span class="chip">${t} VA · ${num(H.dayaN[k])}</span>` : '')).join('');
+  <p class="sub" style="margin:2px 0 0">Bukti = kriteria yang sama diterapkan ke ${p.bln} bulan sebelum setiap pemeriksaan pascabayar yang tercatat${p.skor.on || +p.belum > 0 || p.gm.on ? ' (skor, "belum diperiksa", dan ganti meter tidak ikut diuji karena tidak berlaku untuk masa lalu)' : ''}.</p>`;
+  const dn = `<div class="cari-saring"><b>Saring hasil · daya</b>${DAYA.map(([k, t]) => (H.dayaN[k] ? `<button type="button" class="cari-ch ${p.daya.includes(k) ? 'on' : ''}" data-daya="${k}">${t} VA · ${num(H.dayaN[k])}</button>` : '')).join('')}</div>
+    <div class="cari-saring"><b>tarif</b>${Object.keys(H.tarifN).sort().map((t) => `<button type="button" class="cari-ch ${p.tarif.includes(t) ? 'on' : ''}" data-tarif="${esc(t)}">${esc(t || '?')} · ${num(H.tarifN[t])}</button>`).join('')}${p.daya.length || p.tarif.length ? '<button type="button" class="cari-ch" id="csaringhapus">× hapus saringan</button>' : ''}</div>`;
   const top = H.rows.slice(0, 200);
   const tb = `<div class="tbox" style="max-height:640px"><table class="tbl"><thead><tr><th>#</th><th>IDPEL</th><th>Tarif/daya</th><th>${p.bln} bulan (kWh)</th><th>Alasan cocok</th><th class="r">kWh hilang*</th><th class="r">Skor</th><th>Diperiksa</th></tr></thead><tbody>
-    ${top.map((z, i) => `<tr class="click" data-id="${esc(z.x.idpel)}"><td>${i + 1}</td><td class="mono">${esc(z.x.idpel)}</td><td>${esc(z.x.tf)} ${num(z.x.daya)}</td><td>${garis(z.x.k, p.bln)}</td><td class="cari-alasan">${esc(alasan(z, p, D.meta))}</td><td class="r">${num(Math.round(z.hilang))}</td><td class="r">${z.x.skor ?? '–'}</td><td>${z.x.pr ? tglPendek(`${String(z.x.pr).slice(0, 4)}-${String(z.x.pr).slice(4, 6)}-${String(z.x.pr).slice(6, 8)}`) : 'belum'}</td></tr>`).join('')}
+    ${top.map((z, i) => `<tr class="click" data-id="${esc(z.x.idpel)}"><td>${i + 1}</td><td class="mono">${esc(z.x.idpel)}</td><td>${esc(z.x.tf)} ${num(z.x.daya)}</td><td>${garis(z.x.k, Math.max(p.bln, 12 - firstIdx(z.x.k, p.bln)), z.x.daya)}</td><td class="cari-alasan">${esc(alasan(z, p, D.meta))}</td><td class="r">${num(Math.round(z.hilang))}</td><td class="r">${z.x.skor ?? '–'}</td><td>${z.x.pr ? tglPendek(`${String(z.x.pr).slice(0, 4)}-${String(z.x.pr).slice(4, 6)}-${String(z.x.pr).slice(6, 8)}`) : 'belum'}</td></tr>`).join('')}
   </tbody></table></div>`;
-  return `${kp}<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">${dn}</div>
+  return `${kp}${dn}
     <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end">
       <div class="fld"><label for="curut">URUTKAN</label><select id="curut">${[['hilang', 'Perkiraan kWh hilang'], ['turun', 'Penurunan terbesar'], ['daya', 'Daya terbesar'], ['skor', 'Skor otomatis']].map(([k, t]) => `<option value="${k}" ${p.urut === k ? 'selected' : ''}>${t}</option>`).join('')}</select></div>
       <div class="fld"><label for="cjml">UNDUH / PETA</label><select id="cjml">${[50, 100, 200, 500, 1000, 3000].map((n) => `<option value="${n}">${n} teratas</option>`).join('')}</select></div>
@@ -255,11 +283,29 @@ export async function cariTab(ctx, box, bukaProfil) {
     pnl.querySelectorAll('input[data-k]').forEach((e) => {
       const k = e.dataset.k;
       if (e.type === 'checkbox') e.onchange = () => { setDalam(S.p, k, e.checked); ulang(false); };
-      else e.oninput = () => { const v = e.value.trim(); setDalam(S.p, k, v === '' ? '' : Number(v.replace(',', '.'))); ulang(true); };
+      else e.oninput = () => {
+        const v = e.value.trim(); setDalam(S.p, k, v === '' ? '' : Number(v.replace(',', '.')));
+        const ck = e.closest('.cari-kr')?.querySelector('input[type=checkbox]');
+        if (ck && !ck.checked) { ck.checked = true; setDalam(S.p, ck.dataset.k, true); }
+        ulang(true);
+      };
+    });
+    pnl.querySelectorAll('.cari-kr').forEach((row) => {
+      const ck = row.querySelector('input[type=checkbox]');
+      if (!ck) return;
+      row.style.cursor = 'pointer';
+      row.onclick = (e) => { if (e.target.closest('input,button,select,label')) return; ck.checked = !ck.checked; setDalam(S.p, ck.dataset.k, ck.checked); ulang(false); };
     });
     pnl.querySelector('select[data-k="kec"]').onchange = (e) => { S.p.kec = e.target.value; ulang(false); };
     pnl.querySelector('#cbln').onchange = (e) => { S.p.bln = +e.target.value; gambarPanel(); ulang(false); };
     pnl.querySelector('#cgab').onchange = (e) => { S.p.gabung = e.target.value; ulang(false); };
+    pnl.querySelectorAll('[data-dlpd]').forEach((b) => { b.onclick = () => {
+      const arr = S.p.dlpd.kode, v = b.dataset.dlpd, i = arr.indexOf(v);
+      if (i >= 0) arr.splice(i, 1); else arr.push(v);
+      b.classList.toggle('on', i < 0);
+      const ck = pnl.querySelector('input[data-k="dlpd.on"]'); if (ck && !ck.checked && i < 0) { ck.checked = true; S.p.dlpd.on = true; }
+      ulang(false);
+    }; });
     pnl.querySelectorAll('[data-kode]').forEach((b) => { b.onclick = () => {
       const g = b.dataset.kode, arr = g === 'minim' ? S.p.minim.kecuali : S.p.kode.kode, v = b.dataset.v;
       const i = arr.indexOf(v); if (i >= 0) arr.splice(i, 1); else arr.push(v);
@@ -269,7 +315,6 @@ export async function cariTab(ctx, box, bukaProfil) {
       const v = b.dataset[attr], i = arr().indexOf(v); if (i >= 0) arr().splice(i, 1); else arr().push(v);
       b.classList.toggle('on', i < 0); ulang(false);
     }; });
-    tog('daya', () => S.p.daya); tog('tarif', () => S.p.tarif);
     pnl.querySelector('#ctpl').onchange = (e) => {
       const t = S.templat.find((x) => String(x.id) === e.target.value);
       S.p = AWAL(); S.nama = '';
@@ -305,6 +350,9 @@ export async function cariTab(ctx, box, bukaProfil) {
   function namaDaftar() { return `${S.nama || 'Kriteria sendiri'} ${new Date().toISOString().slice(0, 10)}`; }
   function ikatHasil() {
     const u = hsl.querySelector('#curut'); if (u) u.onchange = (e) => { S.p.urut = e.target.value; ulang(false); };
+    const tg = (attr, arr) => hsl.querySelectorAll(`[data-${attr}]`).forEach((b) => { b.onclick = () => { const v = b.dataset[attr], i = arr.indexOf(v); if (i >= 0) arr.splice(i, 1); else arr.push(v); ulang(false); }; });
+    tg('daya', S.p.daya); tg('tarif', S.p.tarif);
+    const sh = hsl.querySelector('#csaringhapus'); if (sh) sh.onclick = () => { S.p.daya = []; S.p.tarif = []; ulang(false); };
     hsl.querySelectorAll('tr[data-id]').forEach((tr) => { tr.onclick = () => bukaProfil(tr.dataset.id); });
     const msg = hsl.querySelector('#cmsg');
     const un = hsl.querySelector('#cunduh');

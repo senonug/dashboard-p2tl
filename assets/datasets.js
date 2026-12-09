@@ -6,7 +6,7 @@ export const DATASETS = {
   // v1.8a: DPM & OLAP dikirim ke tabel penampung, lalu digabung ke tabel per tahun oleh f_simpan_bulan
   paska: { label: 'DPM Baca Paskabayar', table: 'stg_paska', key: null, batch: 5000, mode: 'bulanan', cols: ['job', 'idpel', 'blth', 'tarif', 'daya', 'kwh', 'jn', 'kd'] },
   // v1.11a: OLAP pascabayar (THBLREK) = pelengkap DPM; isian DPM tidak ditimpa (lihat f_simpan_bulan)
-  paska_olap: { label: 'OLAP Pascabayar', table: 'stg_paska', key: null, batch: 5000, mode: 'bulanan', cols: ['job', 'idpel', 'blth', 'tarif', 'daya', 'kwh', 'jn', 'kd'] },
+  paska_olap: { label: 'OLAP Pascabayar', table: 'stg_paska', key: null, batch: 5000, mode: 'bulanan', cols: ['job', 'idpel', 'blth', 'tarif', 'daya', 'kwh', 'jn', 'kd', 'dl', 'gm'] },
   pra: { label: 'OLAP Prabayar', table: 'stg_pra', key: null, batch: 5000, mode: 'bulanan', cols: ['job', 'idpel', 'blth', 'daya', 'kwh'] },
   dil: { label: 'Data Induk Langganan (DIL)', table: 'dil', key: 'idpel', batch: 2500, mode: 'upsert' },
   ts: { label: 'Laporan TS Terbayar', table: 'ts_bayar', key: null, batch: 1000, mode: 'replace-month' },
@@ -112,6 +112,8 @@ function toCoord(v, lo, hi, intDigits) {
 }
 const toLat = (v) => toCoord(v, -11, 6, 1);
 const toLon = (v) => toCoord(v, 94, 142, 3);
+// bulan rekening → bulan pemakaian (satu bulan sebelumnya)
+export function blthMundur(b) { if (!b) return b; const y = Math.floor(b / 100), m = b % 100; return m === 1 ? (y - 1) * 100 + 12 : b - 1; }
 function toBlth(v) {
   const n = toInt(v);
   if (n && n > 199000 && n < 210000) return n;
@@ -168,18 +170,22 @@ export function makeMapper(ds, header) {
   }
   if (ds === 'paska') {
     return { missing, sensitive, warn, map(row) {
-      const idpel = toIdpel(g(row, 'IDPEL')); const blth = toBlth(g(row, 'BLTH'));
+      // v1.15: BLTH DPM = bulan rekening; disimpan sebagai bulan PEMAKAIAN (rekening − 1)
+      const idpel = toIdpel(g(row, 'IDPEL')); const blth = blthMundur(toBlth(g(row, 'BLTH')));
       if (!idpel || !blth) return null;
       return { idpel, blth, tarif: toText(g(row, 'TARIF')), daya: toInt(g(row, 'DAYA')), kwh: toNum(g(row, 'PEMKWH')),
         jn: toNum(g(row, 'JAMNYALA')), kd: toText(g(row, 'KDBACA2')) || toText(g(row, 'KDBACA')) };
     } };
   }
   if (ds === 'paska_olap') {
-    // THBLREK = bulan pemakaian (sama dengan BLTH DPM); tidak ada kode baca
+    // v1.15: THBLREK = bulan REKENING; disimpan sebagai bulan PEMAKAIAN (rekening − 1). OLAP = sumber utama kWh/jam nyala;
+    // ikut disimpan DLPD dan tanggal cabut/pasang meter (TGLCABUTPASANG). Tidak ada kode baca.
     return { missing, sensitive, warn, map(row) {
-      const idpel = toIdpel(g(row, 'IDPEL')); const blth = toBlth(g(row, 'THBLREK'));
+      const idpel = toIdpel(g(row, 'IDPEL')); const blth = blthMundur(toBlth(g(row, 'THBLREK')));
       if (!idpel || !blth) return null;
-      return { idpel, blth, tarif: toText(g(row, 'TARIF')), daya: toInt(g(row, 'DAYA')), kwh: toNum(g(row, 'PEMKWH')), jn: toNum(g(row, 'JAMNYALA')), kd: null };
+      const gm = toInt(g(row, 'TGLCABUTPASANG'));
+      return { idpel, blth, tarif: toText(g(row, 'TARIF')), daya: toInt(g(row, 'DAYA')), kwh: toNum(g(row, 'PEMKWH')), jn: toNum(g(row, 'JAMNYALA')), kd: null,
+        dl: toText(g(row, 'DLPD')), gm: gm && gm > 19000101 && gm < 21001231 ? gm : null };
     } };
   }
   if (ds === 'pra') {
