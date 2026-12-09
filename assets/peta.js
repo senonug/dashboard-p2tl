@@ -432,6 +432,7 @@ export async function cakupan(ctx) {
         <li><b>WARNA "Belum pernah diperiksa"</b> menandai area yang sama sekali belum disentuh sejak ${sinceTxt()}.</li>
         <li>Pilih golongan di baris <b>PEMERIKSAAN</b>: hanya yang dipilih yang tampil di peta.</li>
         <li><b>Calon TO</b> memakai skor menu Calon TO. Bawaan hanya <b>pascabayar skor Tinggi</b> (wajik); nyalakan <b>Prabayar</b> (bulat) atau <b>Sedang</b> di baris CALON TO bila perlu.</li>
+        <li>Pelanggan di daftar <b>Pengecualian TO</b> (Kelola Data, mis. TNI AD) tidak ditampilkan sebagai calon.</li>
         <li><b>Cari</b> IDPEL, nama, atau alamat di bilah atas untuk melihat pelanggan dalam radius ${PK.rad} m. Zoom: tombol +/− atau <b>Ctrl + roda mouse</b>.</li></ul>
       <div><div class="lbl" style="margin-bottom:6px">SEL PRIORITAS DISISIR · ${LVL[G.k]}</div>
       <div class="pksub" style="margin-bottom:8px">Poin = risiko tinggi ×3 + sedang ×1 + belum diperiksa ≥180 hari / belum pernah (+2) atau 90–179 hari (+1) + ≥${num(bigPop())} pelanggan (+1).</div>

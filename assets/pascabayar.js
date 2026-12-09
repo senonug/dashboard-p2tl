@@ -118,12 +118,15 @@ async function tampil(ctx, id, res) {
   try { history.replaceState(null, '', `#/pascabayar?id=${encodeURIComponent(id)}`); } catch (e) { /* abaikan */ }
   res.innerHTML = '<div class="loading"><span class="spin"></span>Memuat profil…</div>';
   let d;
+  // v1.13a: kelompok pengecualian TO (null bila tidak dikecualikan)
+  const kecP = ctx.rpc('f_kecuali_cek', { p_idpel: id }).catch(() => null);
   try { d = await ctx.rpc('f_profil_paska', { p_idpel: id }); }
   catch (e) {
     res.innerHTML = /f_profil_paska|function/i.test(e.message) ? '<div class="note warn">Fungsi profil pascabayar belum terpasang di database. Admin perlu menjalankan <b>supabase/update-v1.10a.sql</b> di Supabase SQL Editor.</div>' : `<div class="note warn">${esc(e.message)}</div>`;
     return;
   }
   if (!ctx.alive()) return;
+  d.kec = await kecP;
   if (!d || (!d.dil && !d.pakai.length && !d.periksa.length)) { res.innerHTML = empty(`IDPEL ${esc(id)} tidak ditemukan di DIL, DPM paskabayar, maupun data pemeriksaan.`); return; }
   gambar(res, d);
 }
@@ -176,7 +179,7 @@ function render(d) {
         <p class="sub">${esc(dl.alamat || 'Alamat tidak tersedia')}</p>
         <p class="sub">${esc(dl.tarif || '–')} ${num(dl.daya)} VA · Gardu ${esc(dl.gardu || '–')} · ${esc(title(dl.kelurahan || '–'))}, ${esc(title(dl.kecamatan || '–'))} · Meter ${esc(dl.merk || '–')}${dl.tahun_tera ? ` (${dl.tahun_tera})` : ''}${lok}</p></div>
       <div style="display:flex;gap:6px;flex-wrap:wrap">${dl.layanan ? `<span class="chip">${esc(title(dl.layanan))}</span>` : '<span class="chip warn">Tidak ada di DIL</span>'}
-        ${dl.status ? `<span class="chip">${esc(dl.status)}</span>` : ''}${sumberChip(d)}${skor}</div></div>
+        ${dl.status ? `<span class="chip">${esc(dl.status)}</span>` : ''}${d.kec ? `<span class="chip warn" title="Pelanggan ini ada di daftar pengecualian TO (Kelola Data): tidak muncul di Calon TO / Peta Kerja dan pemeriksaannya tidak dipakai menghitung pola.">Dikecualikan dari TO · ${esc(d.kec)}</span>` : ''}${sumberChip(d)}${skor}</div></div>
     ${s.tanda.length ? `<div><div class="lbl" style="font-size:11px;font-weight:700;color:var(--muted);margin-bottom:6px">TANDA YANG MUNCUL (3 BULAN DPM TERAKHIR)</div><div style="display:flex;gap:6px;flex-wrap:wrap">${s.tanda.map(([k, t]) => `<span class="chip ${k === 'h' ? 'crit' : k === 'b' ? 'baru' : 'warn'}">${esc(t)}</span>`).join('')}</div></div>` : (s.akhirDpm ? '<div class="sub">Tidak ada tanda menonjol dalam 3 bulan DPM terakhir.</div>' : '')}
   </section>`;
   const notPaska = dl.layanan === 'PRABAYAR' || d.ada_pra ? `<div class="note warn">Pelanggan ini ${dl.layanan === 'PRABAYAR' ? 'menurut DIL adalah <b>prabayar</b>' : 'juga tercatat di OLAP prabayar'}. Lihat juga <a href="#/prabayar?id=${encodeURIComponent(d.idpel)}">profil prabayar</a>.</div>` : '';

@@ -75,7 +75,8 @@ export async function calonTab(ctx, box, bukaProfil) {
   if (!d.n_all) { box.innerHTML = '<div class="note">Belum ada pelanggan pascabayar yang dinilai. Pastikan DPM paskabayar sudah diunggah, lalu klik "Hitung ulang" di tab Pola temuan.</div>'; return; }
   const dari = st.dari ? `<div class="kaktif" style="margin-bottom:12px"><span>Dibuka dari Statistik tanda: <b>${esc(st.dari)}</b> — ceklis yang sesuai sudah diterapkan, hanya yang lolos ditampilkan.</span><button type="button" class="pklink" id="cdari">Tutup</button></div>` : '';
   if (pl && st.pola && !pl.some((t) => t.id === st.pola)) { st.pola = null; simpan('pola', null); return calonTab(ctx, box, bukaProfil); }
-  box.innerHTML = dari + `<div class="cgrid">${panel(ctx, d, b)}<div style="display:flex;flex-direction:column;gap:14px;min-width:0">${ringkas(d, b)}${polaTimCard('paska', pl, st.pola)}${saring(ctx)}${daftar(d)}</div></div>`;
+  box.innerHTML = dari + '<div id="kecnote"></div>' + `<div class="cgrid">${panel(ctx, d, b)}<div style="display:flex;flex-direction:column;gap:14px;min-width:0">${ringkas(d, b)}${polaTimCard('paska', pl, st.pola)}${saring(ctx)}${daftar(d)}</div></div>`;
+  ctx.rpc('f_kecuali_to', {}).then((k) => { const el = box.querySelector('#kecnote'); if (el && k && k.n) el.innerHTML = `<div class="note" style="margin-bottom:12px">${num(k.n)} pelanggan dikecualikan dari Calon TO (${(k.kelompok || []).map((x) => esc(x.kelompok)).join(', ')}). Daftarnya dikelola admin di <a href="#/data">Kelola Data</a>.</div>`; }).catch(() => {});
   ikat(ctx, box, d, bukaProfil);
   ikatPolaTim(box, pl, {
     pilih: (id) => { st.pola = id; if (id) st.hanya = true; st.hal = 0; st.dari = ''; simpan('pola', st.pola); simpan('hanya', st.hanya); calonTab(ctx, box, bukaProfil); },

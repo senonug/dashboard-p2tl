@@ -178,9 +178,10 @@ export async function dataPage(ctx) {
   const log = card('Riwayat unggahan', 'Semua pengguna melihat riwayat yang sama.', table([{ h: 'Waktu', k: 'created_at', f: (v) => `${tglPendek(v)} <small style="color:var(--muted)">${new Date(v).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })}</small>` },
     { h: 'Dataset', k: 'dataset', f: (v) => esc(DATASETS[v]?.label || v) }, { h: 'File', k: 'filename', f: (v) => `<span style="font-size:12px">${esc(v)}</span>` }, { h: 'Periode', k: 'periode', f: (v) => esc(String(v || '').replace(/\d{4}-\d{2}-\d{2}/g, (x) => tglPendek(x)).replace(/\b(20\d{2})(0[1-9]|1[0-2])\b/g, (x) => blthLabel(+x))) },
     { h: 'Baris', k: 'n_rows', r: 1, f: num }, { h: 'Oleh', k: 'uploaded_by', f: (v) => esc(v) }], d.log, { maxh: 380 }));
-  ctx.el.innerHTML = `<div class="grid" style="--min:250px">${cards}</div>${kal}<div id="ruang">${meter}</div><div id="tgt"></div>${up}${del}${log}<div id="users"></div>`;
+  ctx.el.innerHTML = `<div class="grid" style="--min:250px">${cards}</div>${kal}<div id="kecuali"></div><div id="ruang">${meter}</div><div id="tgt"></div>${up}${del}${log}<div id="users"></div>`;
   targetCard(ctx, isAdmin);
   ruangCard(ctx, isAdmin);
+  kecualiCard(ctx, isAdmin);
   const df = ctx.el.querySelector('#delf');
   if (df) {
     const dsSel = df.querySelector('#dds'), bSel = df.querySelector('#ddb');
@@ -224,6 +225,77 @@ function bindUpload(ctx) {
   ['dragenter', 'dragover'].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.add('over'); }));
   ['dragleave', 'drop'].forEach((ev) => drop.addEventListener(ev, (e) => { e.preventDefault(); drop.classList.remove('over'); }));
   drop.addEventListener('drop', (e) => add([...e.dataTransfer.files]));
+}
+
+// v1.13a: daftar pengecualian TO (mis. TNI AD). Semua pengguna melihat; admin mengunggah / menghapus.
+async function kecualiCard(ctx, isAdmin) {
+  const box = ctx.el.querySelector('#kecuali');
+  if (!box) return;
+  let k;
+  try { k = await ctx.rpc('f_kecuali_to', {}, { cache: false }); }
+  catch (e) { box.innerHTML = /f_kecuali_to|function/i.test(e.message) ? '<div class="note warn">Daftar pengecualian TO belum terpasang. Admin perlu menjalankan <b>supabase/update-v1.13a.sql</b>.</div>' : ''; return; }
+  if (!ctx.alive()) return;
+  const rows = k.kelompok || [];
+  const tbl = rows.length ? `<div class="tbox"><table class="tbl"><thead><tr><th>Kelompok</th><th class="r">IDPEL</th><th>Diperbarui</th>${isAdmin ? '<th></th>' : ''}</tr></thead><tbody>${rows.map((r) => `<tr><td>${esc(r.kelompok)}</td><td class="r">${num(r.n)}</td><td>${tglPendek(r.dibuat)} <small style="color:var(--muted)">${esc(r.oleh || '')}</small></td>${isAdmin ? `<td><button class="btn" data-khapus="${esc(r.kelompok)}" style="border-color:#d03b3b;color:#b42318;padding:2px 10px">Hapus</button></td>` : ''}</tr>`).join('')}</tbody></table></div>` : '<div class="sub">Belum ada pelanggan yang dikecualikan.</div>';
+  const form = isAdmin ? `<form id="kform" style="display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end;margin-top:10px">
+      <div class="fld"><label for="knama">NAMA KELOMPOK</label><input id="knama" placeholder="mis. Instansi pemerintah" style="width:240px"></div>
+      <div class="fld"><label for="kfile">FILE (KOLOM IDPEL)</label><input type="file" id="kfile" accept=".xlsx,.xlsm,.xls,.csv"></div>
+      <button class="btn" type="submit">Unggah daftar</button><span class="sub" id="kmsg" style="margin:0"></span></form>
+      <p class="sub" style="margin-top:6px">Semua lembar di file dibaca; baris yang punya kolom IDPEL diambil. Mengunggah dengan nama kelompok yang sama mengganti isinya. Setelah berubah, pola & calon prabayar dan pascabayar dihitung ulang (biarkan halaman terbuka).</p>` : '';
+  box.innerHTML = card(`Pengecualian TO · ${num(k.n || 0)} pelanggan`, 'Pelanggan di daftar ini tidak muncul di Calon TO dan Peta Kerja, dan pemeriksaannya tidak dipakai untuk menghitung pola, bobot, dan uji mundur (mis. temuan di wilayah TNI yang nominalnya hasil pengkondisian). Data realisasi (Ringkasan, Analisis Temuan, TS terbayar) tidak berubah.', tbl + form);
+  if (!isAdmin) return;
+  const msg = box.querySelector('#kmsg');
+  const hitung = async (awal) => {
+    msg.textContent = `${awal} Menghitung ulang pola & calon prabayar…`;
+    try { await hitungPra(ctx); } catch (e) { msg.textContent = `${awal} Hitung ulang prabayar gagal: ${e.message}`; return; }
+    msg.textContent = `${awal} Menghitung ulang pola & calon pascabayar…`;
+    try { await hitungPaska(ctx); } catch (e) { msg.textContent = `${awal} Hitung ulang pascabayar gagal: ${e.message}`; return; }
+    msg.textContent = `${awal} Pola & calon sudah diperbarui.`;
+  };
+  box.querySelector('#kform').onsubmit = async (e) => {
+    e.preventDefault();
+    const nama = box.querySelector('#knama').value.trim(), f = box.querySelector('#kfile').files[0];
+    if (!nama) { msg.textContent = 'Isi nama kelompok dulu.'; return; }
+    if (!f) { msg.textContent = 'Pilih file dulu.'; return; }
+    msg.textContent = 'Membaca file…';
+    let ids;
+    try { ids = await bacaIdpel(f); } catch (er) { msg.textContent = `File tidak bisa dibaca: ${er.message || er}`; return; }
+    if (!ids.length) { msg.textContent = 'Tidak ada kolom IDPEL berisi nomor pelanggan di file ini.'; return; }
+    const ada = rows.find((r) => r.kelompok === nama);
+    if (!window.confirm(`${ada ? `Ganti isi kelompok "${nama}" (${num(ada.n)} IDPEL)` : `Buat kelompok "${nama}"`} dengan ${num(ids.length)} IDPEL dari ${f.name}?`)) { msg.textContent = ''; return; }
+    msg.textContent = 'Menyimpan…';
+    try {
+      const n = await ctx.rpc('f_kecuali_set', { p_kelompok: nama, p_idpel: ids }, { cache: false });
+      await hitung(`${num(n)} IDPEL disimpan di "${nama}".`);
+      const t = msg.textContent; await kecualiCard(ctx, isAdmin); const m2 = ctx.el.querySelector('#kmsg'); if (m2) m2.textContent = t;
+    } catch (er) { msg.textContent = er.message; }
+  };
+  box.querySelectorAll('[data-khapus]').forEach((b) => { b.onclick = async () => {
+    const nama = b.dataset.khapus;
+    if (!window.confirm(`Hapus kelompok pengecualian "${nama}"?\nPelanggannya akan kembali bisa muncul di Calon TO setelah dihitung ulang.`)) return;
+    try {
+      const n = await ctx.rpc('f_kecuali_hapus', { p_kelompok: nama }, { cache: false });
+      await hitung(`${num(n)} IDPEL dikeluarkan dari daftar.`);
+      const t = msg.textContent; await kecualiCard(ctx, isAdmin); const m2 = ctx.el.querySelector('#kmsg'); if (m2) m2.textContent = t;
+    } catch (er) { msg.textContent = er.message; }
+  }; });
+}
+
+// ambil isi kolom IDPEL dari semua lembar (judul kolom boleh di salah satu dari 10 baris pertama)
+async function bacaIdpel(file) {
+  if (!window.XLSX) throw new Error('pustaka pembaca Excel belum termuat, muat ulang halaman');
+  const wb = window.XLSX.read(await file.arrayBuffer(), { type: 'array' });
+  const set = new Set();
+  for (const n of wb.SheetNames) {
+    const rows = window.XLSX.utils.sheet_to_json(wb.Sheets[n], { header: 1, raw: false, defval: '' });
+    for (let h = 0; h < Math.min(10, rows.length); h++) {
+      const c = rows[h].findIndex((v) => String(v).replace(/[^A-Za-z]/g, '').toUpperCase() === 'IDPEL');
+      if (c < 0) continue;
+      for (const r of rows.slice(h + 1)) { const v = String(r[c] ?? '').trim().replace(/\.0+$/, ''); if (/^\d{6,14}$/.test(v)) set.add(v); }
+      break;
+    }
+  }
+  return [...set];
 }
 
 function startJob(ctx, file) {

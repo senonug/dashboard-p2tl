@@ -108,12 +108,15 @@ async function tampil(ctx, id, res) {
   try { history.replaceState(null, '', `#/prabayar?id=${encodeURIComponent(id)}`); } catch (e) { /* abaikan */ }
   res.innerHTML = '<div class="loading"><span class="spin"></span>Memuat profil…</div>';
   let d;
+  // v1.13a: kelompok pengecualian TO (null bila tidak dikecualikan)
+  const kecP = ctx.rpc('f_kecuali_cek', { p_idpel: id }).catch(() => null);
   try { d = await ctx.rpc('f_profil_pra', { p_idpel: id }); }
   catch (e) {
     res.innerHTML = /f_profil_pra/.test(e.message) ? '<div class="note warn">Fungsi profil belum terpasang di database. Admin perlu menjalankan <b>supabase/update-v1.9a.sql</b> di Supabase SQL Editor.</div>' : `<div class="note warn">${esc(e.message)}</div>`;
     return;
   }
   if (!ctx.alive()) return;
+  d.kec = await kecP;
   if (!d || (!d.dil && !d.pakai.length && !d.ct.length && !d.periksa.length)) { res.innerHTML = empty(`IDPEL ${esc(id)} tidak ditemukan di DIL, OLAP prabayar, Clear Tamper, maupun data pemeriksaan.`); return; }
   gambar(res, d);
 }
@@ -189,7 +192,7 @@ function render(d) {
         <p class="sub">${esc(dl.alamat || 'Alamat tidak tersedia')}</p>
         <p class="sub">${esc(dl.tarif || '–')} ${num(dl.daya)} VA · Gardu ${esc(dl.gardu || '–')} · ${esc(title(dl.kelurahan || '–'))}, ${esc(title(dl.kecamatan || '–'))} · Meter ${esc(dl.merk || '–')}${dl.tahun_tera ? ` (${dl.tahun_tera})` : ''}${lok}</p></div>
       <div style="display:flex;gap:6px;flex-wrap:wrap">${dl.layanan ? `<span class="chip ${pra ? 'info' : ''}">${esc(title(dl.layanan))}</span>` : '<span class="chip warn">Tidak ada di DIL</span>'}
-        ${dl.status ? `<span class="chip">${esc(dl.status)}</span>` : ''}${d.skor && d.skor.skor !== null && d.skor.skor !== undefined ? `<span class="chip ${d.skor.skor >= 60 ? 'crit' : d.skor.skor >= 35 ? 'warn' : ''}" title="Skor Calon TO prabayar (Tinggi ≥60, Sedang 35–59). Rinciannya di tab Calon TO prabayar.">Calon TO · skor ${num(d.skor.skor)} · ${d.skor.skor >= 60 ? 'Tinggi' : d.skor.skor >= 35 ? 'Sedang' : 'Rendah'}</span>` : ''}</div></div>
+        ${dl.status ? `<span class="chip">${esc(dl.status)}</span>` : ''}${d.kec ? `<span class="chip warn" title="Pelanggan ini ada di daftar pengecualian TO (Kelola Data): tidak muncul di Calon TO / Peta Kerja dan pemeriksaannya tidak dipakai menghitung pola.">Dikecualikan dari TO · ${esc(d.kec)}</span>` : ''}${d.skor && d.skor.skor !== null && d.skor.skor !== undefined ? `<span class="chip ${d.skor.skor >= 60 ? 'crit' : d.skor.skor >= 35 ? 'warn' : ''}" title="Skor Calon TO prabayar (Tinggi ≥60, Sedang 35–59). Rinciannya di tab Calon TO prabayar.">Calon TO · skor ${num(d.skor.skor)} · ${d.skor.skor >= 60 ? 'Tinggi' : d.skor.skor >= 35 ? 'Sedang' : 'Rendah'}</span>` : ''}</div></div>
     ${s.tanda.length ? `<div><div class="lbl" style="font-size:11px;font-weight:700;color:var(--muted);margin-bottom:6px">TANDA YANG MUNCUL (12 BULAN TERAKHIR DATA)</div><div style="display:flex;gap:6px;flex-wrap:wrap">${s.tanda.map(([c, t]) => `<span class="chip ${c === 'h' ? 'crit' : 'warn'}">${esc(t)}</span>`).join('')}</div></div>` : (s.akhir ? '<div class="sub">Tidak ada tanda menonjol dalam 12 bulan terakhir data.</div>' : '')}
   </section>`;
   const notPra = !pra ? `<div class="note warn">Menurut DIL, pelanggan ini <b>paskabayar</b>. Grafik token hanya terisi bila pelanggan pernah tercatat di OLAP prabayar. Pemakaian paskabayar bisa dilihat di menu Pascabayar.</div>` : '';
