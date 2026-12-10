@@ -4,8 +4,27 @@ import { esc, num, pct, card, kpi, exportXlsx, tglPendek, blthLabel } from './ui
 
 const BAGIAN = 12;
 const KODE_CH = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
-const DAYA = [['le900', '≤900'], ['1300', '1.300'], ['2200', '2.200'], ['3500-5500', '3.500–5.500'], ['6600-13200', '6.600–13.200'], ['gt13200', '>13.200']];
-const dayaKel = (d) => (d <= 900 ? 'le900' : d <= 1300 ? '1300' : d <= 2200 ? '2200' : d <= 5500 ? '3500-5500' : d <= 13200 ? '6600-13200' : 'gt13200');
+// Kelompok daya (10 Des): 1 fasa s.d. 11.000 VA (7.700 & 11.000 = 1 fasa), 3 fasa mulai 6.600 VA
+const DAYA = [
+  ['450', '450', 1], ['900', '900', 1], ['1300', '1.300', 1], ['2200', '2.200', 1], ['3500-5500', '3.500 – 5.500', 1], ['7700-11000', '7.700 & 11.000', 1],
+  ['6600-13200', '6.600 · 10.600 · 13.200', 3], ['16500-41500', '16.500 – 41.500', 3], ['53000-197000', '53.000 – 197.000', 3], ['gt197000', '> 197.000', 3],
+];
+const dayaKel = (d) => (d <= 450 ? '450' : d <= 900 ? '900' : d <= 1300 ? '1300' : d <= 2200 ? '2200' : d <= 5500 ? '3500-5500'
+  : d === 7700 || d === 11000 ? '7700-11000' : d <= 13200 ? '6600-13200' : d <= 41500 ? '16500-41500' : d <= 197000 ? '53000-197000' : 'gt197000');
+// templat lama memakai kelompok 6 kunci; diterjemahkan ke kelompok baru
+const DAYA_LAMA = { le900: ['450', '900'], '6600-13200': ['6600-13200', '7700-11000'], gt13200: ['16500-41500', '53000-197000', 'gt197000'] };
+const dayaBaru = (arr) => [...new Set((arr || []).flatMap((k) => DAYA_LAMA[k] || [k]).filter((k) => DAYA.some(([x]) => x === k)))];
+const CSS_POP = `<style id="cari-pop-css">
+.cari-pop{position:relative}.cari-pop>summary{list-style:none;cursor:pointer;display:flex;align-items:center;gap:6px;min-width:190px;height:36px;padding:0 10px;border:1px solid #D5D9E0;border-radius:8px;background:#fff;font-size:13px;color:var(--ink)}
+.cari-pop>summary::-webkit-details-marker{display:none}.cari-pop>summary .ar{margin-left:auto;color:var(--muted)}.cari-pop[open]>summary{border-color:#86b6ef}
+.cari-pop .isi{position:absolute;z-index:30;top:40px;left:0;width:330px;background:#fff;border:1px solid var(--line);border-radius:10px;box-shadow:0 8px 24px rgba(14,23,38,.12);padding:10px 12px}
+.cari-pop .kp{display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;font-size:12px}.cari-pop .kp button{background:none;border:none;color:var(--pri);cursor:pointer;font-size:12px;padding:0 0 0 8px}
+.cari-pop .gr{font-size:11px;font-weight:700;color:var(--muted);letter-spacing:.03em;margin:8px 0 2px}
+.cari-pop input[type=checkbox]{width:16px;height:16px;min-width:0;padding:0;margin:0;flex:none;accent-color:var(--pri)}
+.cari-pop label{white-space:nowrap;display:flex;align-items:center;gap:8px;padding:4px 2px;font-size:13px;cursor:pointer;border-radius:6px}.cari-pop label:hover{background:var(--line2)}
+.cari-pop label.nol{color:var(--muted)}.cari-pop label .n{margin-left:auto;font-variant-numeric:tabular-nums;color:var(--muted)}
+.cari-pop .ct{font-size:11.5px;color:var(--muted);margin:8px 0 0;line-height:1.45}
+</style>`;
 const AWAL = () => ({
   bln: 6, gabung: 'dan', urut: 'hilang',
   turun: { on: false, pct: 30, n: 2 }, zigzag: { on: false, pct: 30, n: 2 }, minim: { on: false, kwh: 20, n: 2, kecuali: ['RUMAH KOSONG'] },
@@ -257,14 +276,23 @@ function hasilHtml(D) {
     ${kpi('Bukti: P2–P4 · kWh TS', `${num(B.b)} · ${num(B.kwh)} kWh`, `Rp TS ${num(Math.round(B.rp / 1e6))} juta (keterangan; tanpa TS tidak wajar & pengecualian)`)}
   </div>
   <p class="sub" style="margin:2px 0 0">Bukti = kriteria yang sama diterapkan ke ${p.bln} bulan sebelum setiap pemeriksaan pascabayar yang tercatat${p.skor.on || +p.belum > 0 || p.gm.on ? ' (skor, "belum diperiksa", dan ganti meter tidak ikut diuji karena tidak berlaku untuk masa lalu)' : ''}.</p>`;
-  const dn = `<div class="cari-saring"><b>Saring hasil · daya</b>${DAYA.map(([k, t]) => (H.dayaN[k] ? `<button type="button" class="cari-ch ${p.daya.includes(k) ? 'on' : ''}" data-daya="${k}">${t} VA · ${num(H.dayaN[k])}</button>` : '')).join('')}</div>
-    <div class="cari-saring"><b>tarif</b>${Object.keys(H.tarifN).sort().map((t) => `<button type="button" class="cari-ch ${p.tarif.includes(t) ? 'on' : ''}" data-tarif="${esc(t)}">${esc(t || '?')} · ${num(H.tarifN[t])}</button>`).join('')}${p.daya.length || p.tarif.length ? '<button type="button" class="cari-ch" id="csaringhapus">× hapus saringan</button>' : ''}</div>`;
+  const pilih = DAYA.filter(([k]) => p.daya.includes(k));
+  const ringkas = !pilih.length ? 'Semua daya' : pilih.length <= 2 ? pilih.map(([, t]) => t).join(', ') : `${pilih.length} kelompok daya`;
+  const baris = (f) => DAYA.filter((d) => d[2] === f).map(([k, t]) => `<label class="${H.dayaN[k] ? '' : 'nol'}"><input type="checkbox" data-dayacb="${k}" ${p.daya.includes(k) ? 'checked' : ''}> ${t} VA<span class="n">${num(H.dayaN[k] || 0)}</span></label>`).join('');
+  const pop = `<div class="fld"><label>DAYA</label><details class="cari-pop" id="cpopdaya" ${S.popDaya ? 'open' : ''}>
+      <summary><span>${esc(ringkas)}</span><span class="ar">▾</span></summary>
+      <div class="isi"><div class="kp"><b>Pilih daya (VA)</b><span><button type="button" id="cdayasemua">Semua</button><button type="button" id="cdayakosong">Kosongkan</button></span></div>
+        <div class="gr">1 FASA</div>${baris(1)}<div class="gr">3 FASA</div>${baris(3)}
+        <p class="ct">Angka = pelanggan yang cocok dengan kriteria. Tidak ada yang dicentang = semua daya. Tabel tetap mengikuti pilihan Urutkan.</p></div>
+    </details></div>`;
+  const dn = `<div class="cari-saring"><b>Saring tarif</b>${Object.keys(H.tarifN).sort().map((t) => `<button type="button" class="cari-ch ${p.tarif.includes(t) ? 'on' : ''}" data-tarif="${esc(t)}">${esc(t || '?')} · ${num(H.tarifN[t])}</button>`).join('')}${p.daya.length || p.tarif.length ? '<button type="button" class="cari-ch" id="csaringhapus">× hapus saringan daya & tarif</button>' : ''}</div>`;
   const top = H.rows.slice(0, 200);
   const tb = `<div class="tbox" style="max-height:640px"><table class="tbl"><thead><tr><th>#</th><th>IDPEL</th><th>Tarif/daya</th><th>${p.bln} bulan (kWh)</th><th>Alasan cocok</th><th class="r">kWh hilang*</th><th class="r">Skor</th><th>Diperiksa</th></tr></thead><tbody>
     ${top.map((z, i) => `<tr class="click" data-id="${esc(z.x.idpel)}"><td>${i + 1}</td><td class="mono">${esc(z.x.idpel)}</td><td>${esc(z.x.tf)} ${num(z.x.daya)}</td><td>${garis(z.x.k, Math.max(p.bln, 12 - firstIdx(z.x.k, p.bln)), z.x.daya)}</td><td class="cari-alasan">${esc(alasan(z, p, D.meta))}</td><td class="r">${num(Math.round(z.hilang))}</td><td class="r">${z.x.skor ?? '–'}</td><td>${z.x.pr ? tglPendek(`${String(z.x.pr).slice(0, 4)}-${String(z.x.pr).slice(4, 6)}-${String(z.x.pr).slice(6, 8)}`) : 'belum'}</td></tr>`).join('')}
   </tbody></table></div>`;
   return `${kp}${dn}
     <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end">
+      ${pop}
       <div class="fld"><label for="curut">URUTKAN</label><select id="curut">${[['hilang', 'Perkiraan kWh hilang'], ['turun', 'Penurunan terbesar'], ['daya', 'Daya terbesar'], ['skor', 'Skor otomatis']].map(([k, t]) => `<option value="${k}" ${p.urut === k ? 'selected' : ''}>${t}</option>`).join('')}</select></div>
       <div class="fld"><label for="cjml">UNDUH / PETA</label><select id="cjml">${[50, 100, 200, 500, 1000, 3000].map((n) => `<option value="${n}">${n} teratas</option>`).join('')}</select></div>
       <button type="button" class="btn pri" id="cunduh" ${H.rows.length ? '' : 'disabled'}>Unduh Excel untuk petugas</button>
@@ -280,6 +308,9 @@ function setDalam(o, path, v) { const k = path.split('.'); let t = o; while (k.l
 export async function cariTab(ctx, box, bukaProfil) {
   S.canSave = ['uploader', 'admin'].includes(ctx.me?.role);
   if (!S.p) S.p = AWAL();
+  S.p.daya = dayaBaru(S.p.daya);
+  if (!document.getElementById('cari-pop-css')) document.head.insertAdjacentHTML('beforeend', CSS_POP);
+  if (!S.tutupPop) { S.tutupPop = true; document.addEventListener('click', (e) => { const d = document.getElementById('cpopdaya'); if (d && d.open && !d.contains(e.target)) { d.open = false; S.popDaya = false; } }); }
   box.innerHTML = '<div class="loading"><span class="spin"></span><span id="cmuat">Memuat data pemakaian…</span></div>';
   let D;
   try {
@@ -338,6 +369,7 @@ export async function cariTab(ctx, box, bukaProfil) {
       const t = S.templat.find((x) => String(x.id) === e.target.value);
       S.p = AWAL(); S.nama = '';
       if (t) { const pp = t.param || {}; for (const [k, v] of Object.entries(pp)) S.p[k] = v && typeof v === 'object' && !Array.isArray(v) ? { ...S.p[k], ...v } : v; S.nama = t.nama; }
+      S.p.daya = dayaBaru(S.p.daya);
       gambarPanel(); ulang(false);
     };
     pnl.querySelector('#creset').onclick = () => { S.p = AWAL(); S.nama = ''; gambarPanel(); ulang(false); };
@@ -370,7 +402,16 @@ export async function cariTab(ctx, box, bukaProfil) {
   function ikatHasil() {
     const u = hsl.querySelector('#curut'); if (u) u.onchange = (e) => { S.p.urut = e.target.value; ulang(false); };
     const tg = (attr, arr) => hsl.querySelectorAll(`[data-${attr}]`).forEach((b) => { b.onclick = () => { const v = b.dataset[attr], i = arr.indexOf(v); if (i >= 0) arr.splice(i, 1); else arr.push(v); ulang(false); }; });
-    tg('daya', S.p.daya); tg('tarif', S.p.tarif);
+    tg('tarif', S.p.tarif);
+    const pd = hsl.querySelector('#cpopdaya');
+    if (pd) {
+      pd.ontoggle = () => { S.popDaya = pd.open; };
+      pd.querySelectorAll('[data-dayacb]').forEach((c) => { c.onchange = () => {
+        const v = c.dataset.dayacb, i = S.p.daya.indexOf(v); if (c.checked && i < 0) S.p.daya.push(v); if (!c.checked && i >= 0) S.p.daya.splice(i, 1); ulang(false);
+      }; });
+      pd.querySelector('#cdayasemua').onclick = () => { S.p.daya = DAYA.map(([k]) => k); ulang(false); };
+      pd.querySelector('#cdayakosong').onclick = () => { S.p.daya = []; ulang(false); };
+    }
     const sh = hsl.querySelector('#csaringhapus'); if (sh) sh.onclick = () => { S.p.daya = []; S.p.tarif = []; ulang(false); };
     hsl.querySelectorAll('tr[data-id]').forEach((tr) => { tr.onclick = () => bukaProfil(tr.dataset.id); });
     const msg = hsl.querySelector('#cmsg');
