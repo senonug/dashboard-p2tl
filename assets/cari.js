@@ -19,6 +19,7 @@ function urai(teks, his) {
   const out = [];
   if (!teks) return out;
   for (const ln of teks.split('\n')) {
+    if (!ln.trim()) continue; // bagian riwayat yang kosong
     const f = ln.split('|');
     const k = new Float32Array(12).fill(NaN);
     const kk = (his ? f[8] : f[6]).split(',');
@@ -38,12 +39,18 @@ async function muatData(ctx, tulis) {
     const cur = []; let meta = null;
     for (let b = 0; b < BAGIAN; b++) {
       tulis(`Memuat data pemakaian ${b + 1}/${BAGIAN}…`);
-      const r = await ctx.rpc('f_cari_paska_data', { p_bag: b, p_n: BAGIAN }, { cache: false });
+      // v1.16b: p_his:false -> riwayat tidak dihitung sekaligus di bagian 0 (dulu melewati batas 30 detik)
+      const r = await ctx.rpc('f_cari_paska_data', { p_bag: b, p_n: BAGIAN, p_his: false }, { cache: false });
       if (r.kosong) return { kosong: true };
       if (r.meta) meta = r.meta;
       cur.push(...urai(r.cur, false));
     }
-    const his = urai(meta.his, true);
+    const his = [];
+    for (let b = 0; b < BAGIAN; b++) {
+      tulis(`Memuat riwayat pemeriksaan ${b + 1}/${BAGIAN}…`);
+      const t = await ctx.rpc('f_cari_paska_his', { p_bag: b, p_n: BAGIAN }, { cache: false });
+      his.push(...urai(t, true));
+    }
     delete meta.his;
     const tarif = [...new Set(cur.map((x) => x.tf).filter(Boolean))].sort();
     const kodeN = new Map();

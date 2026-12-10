@@ -8,7 +8,7 @@ export const DATASETS = {
   // v1.11a: OLAP pascabayar (THBLREK) = pelengkap DPM; isian DPM tidak ditimpa (lihat f_simpan_bulan)
   paska_olap: { label: 'OLAP Pascabayar', table: 'stg_paska', key: null, batch: 5000, mode: 'bulanan', cols: ['job', 'idpel', 'blth', 'tarif', 'daya', 'kwh', 'jn', 'kd', 'dl', 'gm'] },
   pra: { label: 'OLAP Prabayar', table: 'stg_pra', key: null, batch: 5000, mode: 'bulanan', cols: ['job', 'idpel', 'blth', 'daya', 'kwh'] },
-  dil: { label: 'Data Induk Langganan (DIL)', table: 'dil', key: 'idpel', batch: 2500, mode: 'upsert' },
+  dil: { label: 'Data Induk Langganan (DIL)', table: 'dil_masuk', key: 'idpel', batch: 2500, mode: 'upsert' },
   ts: { label: 'Laporan TS Terbayar', table: 'ts_bayar', key: null, batch: 1000, mode: 'replace-month' },
   // v1.9a: DLPD Clear Tamper bulanan (satu baris per IDPEL per bulan); bulan yang sama diganti saat unggah ulang
   ct: { label: 'Clear Tamper (DLPD CT)', table: 'clear_tamper', key: 'idpel,blth', batch: 2000, mode: 'replace-month' },
