@@ -2,7 +2,7 @@
 // (f_cari_paska_data), lengkap dengan "bukti" = kriteria yang sama diterapkan ke bulan-bulan sebelum tiap pemeriksaan lama.
 import { esc, num, pct, card, kpi, exportXlsx, tglPendek, blthLabel } from './ui.js';
 
-const BAGIAN = 6;
+const BAGIAN = 12;
 const KODE_CH = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
 const DAYA = [['le900', '≤900'], ['1300', '1.300'], ['2200', '2.200'], ['3500-5500', '3.500–5.500'], ['6600-13200', '6.600–13.200'], ['gt13200', '>13.200']];
 const dayaKel = (d) => (d <= 900 ? 'le900' : d <= 1300 ? '1300' : d <= 2200 ? '2200' : d <= 5500 ? '3500-5500' : d <= 13200 ? '6600-13200' : 'gt13200');
@@ -32,6 +32,18 @@ function urai(teks, his) {
   return out;
 }
 
+// Panggilan pertama setelah dashboard lama tak dibuka bisa lambat (data belum ada di memori server, batas 30 detik).
+// Panggilan yang kena timeout tetap memanaskan memori, jadi diulang otomatis sampai 3 kali.
+async function rpcUlang(ctx, nama, args, tulis, label) {
+  for (let i = 1; ; i++) {
+    try { return await ctx.rpc(nama, args, { cache: false }); }
+    catch (e) {
+      if (i >= 3 || !/statement timeout|timeout|fetch/i.test(e.message)) throw e;
+      tulis(`${label} — server sedang menyiapkan data, mencoba lagi (${i + 1}/3)…`);
+    }
+  }
+}
+
 async function muatData(ctx, tulis) {
   if (S.data) return S.data;
   if (S.muat) return S.muat;
@@ -40,7 +52,7 @@ async function muatData(ctx, tulis) {
     for (let b = 0; b < BAGIAN; b++) {
       tulis(`Memuat data pemakaian ${b + 1}/${BAGIAN}…`);
       // v1.16b: p_his:false -> riwayat tidak dihitung sekaligus di bagian 0 (dulu melewati batas 30 detik)
-      const r = await ctx.rpc('f_cari_paska_data', { p_bag: b, p_n: BAGIAN, p_his: false }, { cache: false });
+      const r = await rpcUlang(ctx, 'f_cari_paska_data', { p_bag: b, p_n: BAGIAN, p_his: false }, tulis, `Memuat data pemakaian ${b + 1}/${BAGIAN}`);
       if (r.kosong) return { kosong: true };
       if (r.meta) meta = r.meta;
       cur.push(...urai(r.cur, false));
@@ -48,7 +60,7 @@ async function muatData(ctx, tulis) {
     const his = [];
     for (let b = 0; b < BAGIAN; b++) {
       tulis(`Memuat riwayat pemeriksaan ${b + 1}/${BAGIAN}…`);
-      const t = await ctx.rpc('f_cari_paska_his', { p_bag: b, p_n: BAGIAN }, { cache: false });
+      const t = await rpcUlang(ctx, 'f_cari_paska_his', { p_bag: b, p_n: BAGIAN }, tulis, `Memuat riwayat pemeriksaan ${b + 1}/${BAGIAN}`);
       his.push(...urai(t, true));
     }
     delete meta.his;
